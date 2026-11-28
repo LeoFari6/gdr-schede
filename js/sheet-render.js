@@ -8,12 +8,13 @@ import { loadSpells, searchSpells } from './spells.js';
 import { addImageFromFile, setImageSize, compressImage, putImage, getImage, newImageId, imageUrl } from './images.js';
 import { cropImage } from './cropper.js';
 import { trimAudio, trimRange, fmtTime } from './audio-trim.js';
+import { needsConcentration } from './status.js';
 import { openSpellList } from './views/spell-list.js';
 import { t as tr, tValues, toStored, locale } from './i18n.js';
 
 // options.weight: mostra campi e colonne marcati "weight" (peso/ingombro).
 // options.print: versione da stampare (tutte le tab in fila, tutto aperto, niente vuoti).
-export function renderSheet({ system, values, onChange, options = { weight: true }, initialTab, onTab }) {
+export function renderSheet({ system, values, onChange, options = { weight: true }, initialTab, onTab, batch }) {
   let engine = null;
   const getEngine = () => (engine ||= new Engine(system, values));
   const updaters = [];
@@ -30,7 +31,8 @@ export function renderSheet({ system, values, onChange, options = { weight: true
 
   // ---- costruzione dei campi --------------------------------------------
   const showWeight = weightEnabled(options);
-  const ctx = { system, getEngine, set, values, updaters, showWeight, print: !!options.print };
+  // batch(etichetta, fn): più modifiche che si annullano insieme (es. slot + concentrazione)
+  const ctx = { system, getEngine, set, values, updaters, showWeight, print: !!options.print, batch: batch || ((_, fn) => fn()) };
 
   const tabs = [];
   for (const s of system.sections || []) {
@@ -47,7 +49,9 @@ export function renderSheet({ system, values, onChange, options = { weight: true
 
   if (tabs.length > 1 && !ctx.print) {
     const bar = h('nav', { class: 'tabs', role: 'tablist' });
+    let current = 0;
     const select = (i) => {
+      current = i;
       pages.forEach((p, j) => p.hidden = i !== j);
       [...bar.children].forEach((b, j) => b.setAttribute('aria-selected', String(i === j)));
       // la tab scelta resta sempre visibile nella barra (su telefono la barra scorre di lato)
@@ -58,10 +62,58 @@ export function renderSheet({ system, values, onChange, options = { weight: true
     tabs.forEach((t, i) => bar.append(h('button', { type: 'button', role: 'tab', class: 'tab', onclick: () => select(i) }, tr(t.name))));
     root.append(bar);
     select(Math.max(0, tabs.findIndex((t) => t.name === initialTab)));
+    swipeTabs(root, bar, pages, () => current, select);
   }
   root.append(...pages);
   refresh();
   return { el: root, refresh };
+}
+
+// ---- swipe tra le tab (solo telefono) -------------------------------------------
+// Scorrendo il dito a destra o a sinistra sulla scheda si passa alla tab vicina.
+// Non scatta su ciò che si trascina o scorre di lato (tabelle, barra dei PF, cursori, testi).
+const PHONE = '(max-width: 760px) and (pointer: coarse)';
+const NO_SWIPE = '.tabs, input[type=range], .bar-drag, textarea, [contenteditable], .rt-editor, .menu-list';
+function scrollsSideways(el, stop) {
+  for (let n = el; n && n !== stop; n = n.parentElement) {
+    const ox = getComputedStyle(n).overflowX;
+    if ((ox === 'auto' || ox === 'scroll') && n.scrollWidth > n.clientWidth + 2) return true;
+  }
+  return false;
+}
+function swipeTabs(root, bar, pages, current, select) {
+  let start = null;
+  root.addEventListener('touchstart', (e) => {
+    start = null;
+    if (e.touches.length !== 1 || !matchMedia(PHONE).matches) return;
+    const el = e.target;
+    if (el.closest?.(NO_SWIPE) || scrollsSideways(el, root)) return;
+    const p = e.touches[0];
+    start = { x: p.clientX, y: p.clientY, at: Date.now() };
+  }, { passive: true });
+  root.addEventListener('touchend', (e) => {
+    if (!start) return;
+    const p = e.changedTouches[0];
+    const dx = p.clientX - start.x;
+    const dy = p.clientY - start.y;
+    const quick = Date.now() - start.at < 700;
+    start = null;
+    // movimento deciso e soprattutto orizzontale (non uno scorrimento in verticale)
+    if (!quick || Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.8) return;
+    if (window.getSelection?.()?.toString()) return; // stava selezionando del testo
+    const next = current() + (dx < 0 ? 1 : -1);
+    if (next < 0 || next >= pages.length) return;
+    select(next);
+    const page = pages[next];
+    page.classList.remove('swipe-from-left', 'swipe-from-right');
+    void page.offsetWidth; // fa ripartire l'animazione
+    page.classList.add(dx < 0 ? 'swipe-from-right' : 'swipe-from-left');
+    // se si era scesi molto, si torna all'inizio della tab
+    // (la barra delle tab resta fissa in alto: la pagina deve iniziare subito sotto)
+    const top = page.getBoundingClientRect().top + window.scrollY - bar.getBoundingClientRect().bottom - 8;
+    if (window.scrollY > top + 1) window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+  }, { passive: true });
+  root.addEventListener('touchcancel', () => { start = null; }, { passive: true });
 }
 
 function renderSection(s, ctx) {
@@ -953,6 +1005,11 @@ const FIELD_RENDERERS = {
           const input = h('input', { type: 'text', class: 'input', value: v ?? '', 'aria-label': tr(c.label), oninput: (e) => updateCell(ri, c.key, e.target.value) });
           // ricerca nell'elenco importato (es. incantesimi): sceglierne uno compila la riga
           if (c.lookup?.source === 'incantesimi') attachSpellLookup(input, c.lookup, ctx, (sp) => fillFromSpell(ri, c, sp));
+          // cast: pulsante per lanciare l'incantesimo (consuma lo slot), a sinistra del nome
+          if (f.cast && c === cols.find((x) => x.type === 'text') && !ctx.print) {
+            td.classList.add('with-emoji', 'with-cast');
+            td.append(h('button', { type: 'button', class: 'cast-btn', title: tr('Lancia'), 'aria-label': tr('Lancia'), onclick: () => castSpell(ri) }, icon('wand')));
+          }
           // emoji: icona facoltativa a sinistra del nome (es. gli oggetti dell'inventario)
           if (c.emoji && !ctx.print) {
             td.classList.add('with-emoji');
@@ -970,6 +1027,63 @@ const FIELD_RENDERERS = {
         onclick: () => { const next = structuredClone(rows()); next.splice(ri, 1); commit(next); rebuild(); },
       }, icon('x'))));
       return line;
+    };
+
+    // ---- lanciare un incantesimo: sceglie lo slot (dal livello dell'incantesimo in su) e lo consuma
+    const castSpell = async (ri) => {
+      const row = rows()[ri];
+      if (!row) return;
+      const name = rowName(row) || tr('Incantesimo');
+      const lvl = Math.max(0, Math.min(9, Math.floor(toNum(row[groupCol?.key || 'liv']) || 0)));
+      const conc = needsConcentration(row.durata);
+      const prevConc = String(ctx.values._concentrazione || '').trim();
+      const concNote = conc ? h('p', { class: 'cast-conc' }, icon('target'),
+        h('span', {}, prevConc && prevConc !== name ? tr('Richiede concentrazione: smetterai di concentrarti su {nome}.', { nome: prevConc }) : tr('Richiede concentrazione.'))) : null;
+      let slot = null; // { key, used, k }
+      if (lvl > 0) {
+        const eng = ctx.getEngine();
+        const byKey = new Map(allFields(ctx.system).filter((x) => x.type === 'dots').map((x) => [x.key, x]));
+        const num = (fn) => { const r = eng.safe(fn); return r.ok ? Math.floor(toNum(r.value)) || 0 : 0; };
+        const opts = [];
+        for (let k = lvl; k <= 9; k++) {
+          const sf = byKey.get(`${f.cast.slots}_${k}`);
+          if (!sf || !eng.visible(sf.showIf)) continue;
+          const max = num(() => eng.max(sf));
+          if (max <= 0) continue;
+          const used = Math.min(max, num(() => eng.value(sf)));
+          opts.push({ key: sf.key, k, used, left: max - used, max });
+        }
+        const free = opts.filter((o) => o.left > 0);
+        let pick = free[0] || null;
+        const chips = opts.map((o) => {
+          const b = h('button', { type: 'button', class: 'cast-slot', disabled: !o.left, onclick: () => { pick = o; draw(); } },
+            h('strong', {}, tr('{n}° livello', { n: o.k })), h('small', {}, tr('{n} di {tot} rimasti', { n: o.left, tot: o.max })));
+          return { o, b };
+        });
+        const draw = () => chips.forEach(({ o, b }) => b.setAttribute('aria-pressed', String(pick === o)));
+        draw();
+        const r = await modal({
+          title: tr('Lancia {nome}', { nome: name }),
+          body: h('div', { class: 'stack gap' },
+            free.length
+              ? [h('p', { class: 'muted small' }, tr('Scegli lo slot da usare: con uno slot più alto l\'incantesimo può essere più potente.')), h('div', { class: 'cast-slots' }, chips.map((x) => x.b))]
+              : h('p', {}, opts.length ? tr('Hai finito gli slot dal {liv} in su: recuperali con un riposo.', { liv: tr('{n}° livello', { n: lvl }) }) : tr('Non hai slot dal {liv} in su.', { liv: tr('{n}° livello', { n: lvl }) })),
+            concNote),
+          actions: [
+            { label: tr('Annulla'), value: null },
+            { label: tr('Senza slot'), value: 'free' },
+            ...(free.length ? [{ label: tr('Lancia'), value: 'slot', cls: 'primary' }] : []),
+          ],
+        });
+        if (!r) return;
+        if (r === 'slot' && pick) slot = pick;
+      }
+      ctx.batch(tr('Lancia {nome}', { nome: name }), () => {
+        if (slot) ctx.set(slot.key, slot.used + 1);
+        if (conc) ctx.set('_concentrazione', name);
+      });
+      const what = slot ? tr('{nome}: usato uno slot di {liv}', { nome: name, liv: tr('{n}° livello', { n: slot.k }) }) : tr('Hai lanciato {nome}', { nome: name });
+      toast(conc ? `${what} · ${tr('concentrazione')}` : what, 'ok');
     };
 
     const fillFromSpell = (ri, c, sp) => {

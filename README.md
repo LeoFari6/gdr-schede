@@ -27,7 +27,23 @@ offline e si installa sul telefono come un'app.
     i dadi vita e gli usi. Nel riposo breve si possono spendere
     dadi vita (quanti per classe e la somma del tiro; ogni dado aggiunge il mod. COS). Dopo il riposo
     compare un riepilogo con cosa è stato recuperato
-    (valori prima e dopo).
+    (valori prima e dopo). Il riposo lungo toglie anche un livello di indebolimento e termina la
+    concentrazione.
+  - **Condizioni e concentrazione:** in cima alla scheda. *Condizione* apre l'elenco delle
+    condizioni (prono, avvelenato, afferrato…) con l'effetto in breve, e i livelli di
+    indebolimento; quelle attive restano visibili come etichette (toccale per rileggere l'effetto o
+    toglierle). Oltre a quelle del manuale puoi crearne di tue (*Nuova*, con nome ed effetto):
+    finiscono nell'*Elenco condizioni* (menu ⋯ della scheda D&D nella home o del personaggio), dove
+    si modificano e si eliminano, e si possono scegliere in tutti i personaggi. Una condizione tolta
+    dall'elenco resta sui personaggi che la hanno attiva. *Concentrazione* segna su quale incantesimo ti stai concentrando: se perdi PF
+    compare un promemoria con la CD del tiro salvezza su Costituzione (10 o metà del danno) e i
+    pulsanti *Riuscito* / *Fallito*; a 0 PF la concentrazione si perde da sola.
+  - **Swipe tra le tab (telefono):** scorrendo il dito a sinistra o a destra sulla scheda si passa
+    alla tab successiva o precedente (Principale → Privilegi → … → Note). Non scatta sulle tabelle
+    che scorrono di lato, sulla barra dei PF, sui cursori e mentre scrivi.
+  - **Annulla:** la freccia in alto (o Cmd/Ctrl+Z fuori dai campi di testo) annulla l'ultima
+    modifica: PF, slot, usi, condizioni, ma anche un riposo, un livello o un incantesimo lanciato
+    tutto in una volta.
   - **Multiclasse:** dal menu ⋯ della scheda scegli *Aggiungi seconda classe*. Il bonus di
     competenza usa il livello totale e la tab *Incantesimi* si divide in due blocchi, uno per
     classe, ognuno con caratteristica, CD, bonus di attacco, slot ed elenco propri (gli slot
@@ -35,6 +51,8 @@ offline e si installa sul telefono come un'app.
   - **Incantesimi divisi per livello** (trucchetti, 1°–9°), ognuno richiudibile con il conteggio
     di conosciuti e preparati. Ogni incantesimo sta su una riga che scorre di lato (scuola,
     tempo di lancio, gittata, componenti, durata, descrizione), con il nome sempre visibile.
+    La bacchetta accanto al nome lancia l'incantesimo: scegli lo slot (dal suo livello in su) e
+    viene consumato; se la durata richiede concentrazione, la concentrazione parte da sola.
   - **Privilegi:** sezioni per razza, background, ciascuna classe (la seconda compare col
     multiclasse) e talenti. Ogni privilegio (e sotto-privilegio) si apre e si chiude, ha una
     descrizione con **grassetto**, *corsivo* ed elenchi, un contatore degli usi a rotellina con
@@ -68,11 +86,16 @@ offline e si installa sul telefono come un'app.
   attuale, punti fortuna, armatura (SP di testa e corpo che si consuma), armi con il tiro calcolato,
   ferite critiche, cyberware con la perdita di umanità, equipaggiamento, netrunning (per i Netrunner),
   lifepath, appunti e diario.
+
 - **Valori a mano.** Ogni valore calcolato (iniziativa, competenza, modificatori, abilità, CD…)
   si tocca e si può scrivere a mano; "Automatico" torna al calcolo. I valori a mano sono
   sottolineati con il colore della scheda.
 - **Monete personalizzabili.** Con ⚙ nella sezione Monete si rinominano i tagli e si tengono
   solo quelli che servono (fino a 5).
+- **Ritratto ritagliabile.** Scegliendo l'immagine del personaggio si apre il ritaglio: zoom (cursore,
+  rotellina o due dita) e trascinamento. "Ritaglia" permette di rifarlo dall'immagine originale.
+- **Emoji negli oggetti.** A sinistra del nome di ogni oggetto dell'inventario si può mettere
+  un'emoji (dall'elenco o scritta a mano).
 - **Note a comparsa.** Oggetti dell'inventario, incantesimi e privilegi hanno un pulsante
   📄: la nota si apre in una finestra a comparsa. Il pulsante si colora quando la nota c'è.
 - **Home ordinata.** Si vedono al massimo 5 personaggi (gli altri con "Mostra tutti"); dal menu ⋯ di
@@ -131,10 +154,18 @@ js/store.js             salvataggio in localStorage, import/export
 js/i18n.js              lingua (italiano / inglese); js/i18n-en.js le traduzioni
 js/sheet-render.js      disegno della scheda a partire dal modello
 js/audio-trim.js        taglio degli audio delle note (inizio e fine, senza toccare il file)
+js/status.js            condizioni, indebolimento e concentrazione
+js/conditions.js        elenco delle condizioni (manuale + personalizzate)
 js/views/               home, scheda personaggio, elenco incantesimi
 sw.js, manifest.webmanifest   uso offline e installazione
 tests/                  test con node:test
 ```
+
+## Idee per il futuro
+
+- Sincronizzazione tra dispositivi
+- Condivisione di un personaggio tramite link
+- Note di sessione e diario del personaggio
 
 ## Note legali
 

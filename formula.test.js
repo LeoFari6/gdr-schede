@@ -629,3 +629,26 @@ test('audio: taglio non distruttivo (inizio e fine)', async () => {
   assert.equal(fmtTime(75), '1:15');
   assert.equal(fmtTime(5.25, true), '0:05.3');
 });
+
+test('stato: concentrazione e condizioni', async () => {
+  globalThis.document ??= { addEventListener() {} };
+  const { needsConcentration, concentrationDC, CONDITIONS, EXHAUSTION } = await import('../js/status.js');
+  assert.ok(needsConcentration('Concentrazione, fino a 1 minuto'));
+  assert.ok(needsConcentration('Concentration, up to 1 hour'));
+  assert.ok(!needsConcentration('Istantanea'));
+  assert.equal(concentrationDC(7), 10);
+  assert.equal(concentrationDC(25), 12);
+  assert.equal(CONDITIONS.length, 14);
+  assert.equal(EXHAUSTION.length, 7);
+});
+
+test('condizioni: quelle del manuale e la copia delle personalizzate', async () => {
+  globalThis.document ??= { addEventListener() {} };
+  const { allConditions, conditionInfo } = await import('../js/conditions.js');
+  assert.ok(allConditions().some((c) => c.id === 'prono' && !c.custom));
+  assert.equal(conditionInfo('prono').name, 'Prono');
+  // personalizzata tolta dall'elenco: resta la copia salvata nel personaggio
+  const v = { _condizioni_info: { cp_x: { name: 'Maledetto', effect: 'Svantaggio ai TS' } } };
+  assert.deepEqual(conditionInfo('cp_x', v), { id: 'cp_x', name: 'Maledetto', effect: 'Svantaggio ai TS', custom: true });
+  assert.equal(conditionInfo('cp_y', v), null);
+});

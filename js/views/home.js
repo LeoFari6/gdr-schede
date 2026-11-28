@@ -5,6 +5,7 @@ import { themeToggle, applyAccent } from '../theme.js';
 import { withImages, importImages } from '../images.js';
 import { t, tValues, lang, setLang, LANGS } from '../i18n.js';
 import { openSpellList } from './spell-list.js';
+import { openConditionList } from '../conditions.js';
 
 // pulsante della lingua: mostra l'altra lingua disponibile
 const langButton = () => {
@@ -61,6 +62,8 @@ function sheetMenu(s) {
   if (allFields(s).some((f) => (f.columns || []).some((c) => c.lookup?.source === 'incantesimi'))) {
     out.push({ label: t('Elenco incantesimi'), icon: 'book', onClick: openSpellList });
   }
+  // condizioni (anche personalizzate) da scegliere nei personaggi
+  if (s.status) out.push({ label: t('Elenco condizioni'), icon: 'list', onClick: openConditionList });
   return out;
 }
 

@@ -1,22 +1,48 @@
 import { h, icon, toast, confirmDialog, download, menuButton, slugify } from '../ui.js';
 import { store } from '../store.js';
-import { hasWeight, weightEnabled, allFields, applyRest } from '../engine.js';
+import { hasWeight, weightEnabled, allFields, applyRest, Engine } from '../engine.js';
+import { interpolate } from '../formula.js';
 import { renderSheet } from '../sheet-render.js';
 import { themeToggle, applyAccent, pickAccent } from '../theme.js';
 import { openSpellList } from './spell-list.js';
 import { withImages } from '../images.js';
 import { openImageViewer } from '../richtext.js';
-import { t } from '../i18n.js';
+import { t, tValues, lang, setLang, LANGS } from '../i18n.js';
+import { statusBar, concentrationCheck, closeConcentrationCheck } from '../status.js';
+import { openConditionList } from '../conditions.js';
 import { runLevelUp, runLevelDown } from '../levelup.js';
 import { showRestRecap, askHitDice } from '../rest.js';
 
 // Tab aperta per ogni personaggio, per ritrovarla dopo un ridisegno.
 const lastTab = new Map();
 
+// ---- annulla -------------------------------------------------------------------
+// Per ogni personaggio: copia dei valori (per sapere com'erano prima) e pila delle modifiche.
+// Le modifiche ravvicinate allo stesso campo (scrivere, tenere premuto −) contano come una.
+const MAX_UNDO = 50;
+const undoState = new Map(); // id → { shadow, stack: [{ label?, changes: [{ key, old }], at }], batch }
+let currentUndo = null; // annulla del personaggio aperto
+const drawUndo = (id) => {
+  const b = document.querySelector('.undo-btn');
+  if (b) b.disabled = !undoState.get(id)?.stack.length;
+};
+document.addEventListener('keydown', (e) => {
+  if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return;
+  // nei campi di testo vale l'annulla del browser
+  if (e.target.closest?.('input:not([type=checkbox]):not([type=range]), textarea, select, [contenteditable]') || document.querySelector('dialog[open]')) return;
+  if (!currentUndo || !location.hash.startsWith('#/c/')) return;
+  e.preventDefault();
+  currentUndo();
+});
+
+// danni subiti mentre ci si concentra: si sommano per un attimo (es. − tenuto premuto)
+const damage = { total: 0, timer: 0 };
+
 // ---- stampa / PDF ------------------------------------------------------------
 // Al momento di stampare si costruisce una versione apposta per la carta: tutte le
 // tab in fila, tutto aperto, senza pulsanti né sezioni vuote. Vale anche per Cmd+P.
 let printTarget = null; // { sys, id } del personaggio aperto
+let statusNow = null; // { apply, update } della barra di stato della scheda aperta
 
 // Costruisce la versione da stampare di un personaggio (usata da buildPrint).
 export function makePrintRoot({ sys, name, values, options = {} }) {
@@ -104,14 +130,115 @@ export function renderCharacter(root, id) {
   document.title = `${c.name} · ${t('Schede GdR')}`;
 
   printTarget = { sys, id: c.id };
+
+  // ---- annulla: registra il valore precedente di ogni modifica
+  let us = undoState.get(c.id);
+  if (!us) undoState.set(c.id, (us = { stack: [], batch: null }));
+  us.shadow = structuredClone(c.values);
+  const clone = (v) => (v === undefined ? undefined : structuredClone(v));
+  const track = (key) => {
+    const now = store.character(c.id)?.values[key];
+    if (!key.includes('__') && key !== '_condizioni_info') { // es. gruppi aperti/chiusi, originali delle immagini, copie delle condizioni: non contano
+      const entry = { key, old: clone(us.shadow[key]) };
+      if (us.batch) { if (!us.batch.changes.some((x) => x.key === key)) us.batch.changes.push(entry); }
+      else {
+        const last = us.stack.at(-1);
+        if (last && !last.label && last.changes.length === 1 && last.changes[0].key === key && Date.now() - last.at < 1200) last.at = Date.now();
+        else { us.stack.push({ changes: [entry], at: Date.now() }); if (us.stack.length > MAX_UNDO) us.stack.shift(); }
+        drawUndo(c.id);
+      }
+    }
+    us.shadow[key] = clone(now);
+  };
+  const apply = (key, v) => { store.setValue(c.id, key, v); track(key); };
+  // più modifiche annullate insieme (riposo, livello, incantesimo lanciato)
+  const batch = async (label, fn) => {
+    if (us.batch) return fn();
+    us.batch = { label, changes: [], at: Date.now() };
+    try { return await fn(); } finally {
+      const b = us.batch;
+      us.batch = null;
+      if (b.changes.length) { us.stack.push(b); if (us.stack.length > MAX_UNDO) us.stack.shift(); }
+      drawUndo(c.id);
+    }
+  };
+  const fieldsByKey = new Map(allFields(sys).map((f) => [f.key, f]));
+  const SPECIAL = { _condizioni: 'Condizioni', _indebolimento: 'Indebolimento', _concentrazione: 'Concentrazione' };
+  const labelOf = (key) => {
+    if (SPECIAL[key]) return t(SPECIAL[key]);
+    const f = fieldsByKey.get(key);
+    if (!f?.label) return '';
+    const e = new Engine(sys, store.character(c.id).values);
+    return tValues(interpolate(t(f.label), e.resolver()).trim());
+  };
+  const undo = () => {
+    const e = us.stack.pop();
+    if (!e) return;
+    closeConcentrationCheck();
+    for (const { key, old } of [...e.changes].reverse()) store.setValue(c.id, key, clone(old));
+    const what = e.label || (e.changes.length === 1 ? labelOf(e.changes[0].key) : '');
+    toast(what ? t('Annullato: {cosa}', { cosa: what }) : t('Modifica annullata'));
+    redraw();
+  };
+  currentUndo = undo;
+
+  // ---- concentrazione: dopo un danno ricorda il tiro salvezza; a 0 PF si perde
+  const hpField = sys.status ? fieldsByKey.get(sys.status.hp) : null;
+  const hpOf = (vals) => {
+    const e = new Engine(sys, vals);
+    const r = e.safe(() => e.value(hpField));
+    const hp = r.ok ? Number(r.value) || 0 : 0;
+    return { hp, total: hp + (Number(vals[hpField.temp]) || 0) };
+  };
+  const endConcentration = (msg) => { apply('_concentrazione', undefined); status?.update(); if (msg) toast(msg); };
+  const watchDamage = (key, before) => {
+    if (!hpField || (key !== hpField.key && key !== hpField.temp)) return;
+    const vals = store.character(c.id).values;
+    const spell = String(vals._concentrazione || '').trim();
+    if (!spell) return;
+    const a = hpOf(before);
+    const b = hpOf(vals);
+    if (b.total >= a.total) return;
+    if (b.hp <= 0) { clearTimeout(damage.timer); damage.total = 0; closeConcentrationCheck(); endConcentration(t('Concentrazione persa: sei a 0 PF')); return; }
+    damage.total += a.total - b.total;
+    clearTimeout(damage.timer);
+    damage.timer = setTimeout(() => {
+      const cur = store.character(c.id);
+      const name = String(cur?.values._concentrazione || '').trim();
+      const dmg = damage.total;
+      damage.total = 0;
+      if (!name || !location.hash.startsWith(`#/c/${encodeURIComponent(c.id)}`)) return;
+      const e = new Engine(sys, cur.values);
+      const sv = e.safe(() => e.resolve(sys.status.save));
+      concentrationCheck({ spell: name, damage: dmg, save: sv.ok ? Number(sv.value) : null,
+        onFail: () => { const st = statusNow; st.apply('_concentrazione', undefined); st.update(); toast(t('Concentrazione terminata')); } });
+    }, 1200);
+  };
+
   const sheet = renderSheet({
     system: sys,
     values: c.values,
     options: c.options || {},
     initialTab: lastTab.get(c.id),
     onTab: (name) => lastTab.set(c.id, name),
-    onChange: (key, v) => { store.setValue(c.id, key, v); if (key === portraitField?.key) drawPortrait(); },
+    batch,
+    onChange: (key, v) => {
+      store.setValue(c.id, key, v);
+      const before = { ...us.shadow };
+      track(key);
+      if (key === portraitField?.key) drawPortrait();
+      if (key.startsWith('_') && status) status.update(); // es. concentrazione da un incantesimo lanciato
+      watchDamage(key, before);
+    },
   });
+
+  // condizioni e concentrazione in cima alla scheda
+  const status = sys.status ? statusBar({
+    values: () => store.character(c.id).values,
+    set: (key, v) => { apply(key, v); status.update(); },
+    spells: () => Object.entries(store.character(c.id).values).filter(([k, v]) => k.startsWith('incantesimi') && Array.isArray(v)).flatMap(([, v]) => v),
+  }) : null;
+  statusNow = { apply, update: () => status?.update() };
 
   applyAccent(document.documentElement, c.options?.accent);
   const chooseColor = async () => {
@@ -146,8 +273,14 @@ export function renderCharacter(root, id) {
     const dice = kind === 'breve' ? await askHitDice(sys, before) : {};
     if (dice === null) return; // annullato
     const changes = { ...applyRest(sys, before, kind).changes, ...dice };
+    // riposo lungo: un livello di indebolimento in meno e fine della concentrazione
+    if (sys.status && kind === 'lungo') {
+      const exh = Math.floor(Number(before._indebolimento) || 0);
+      if (exh > 0) changes._indebolimento = exh - 1 || undefined;
+      if (before._concentrazione) changes._concentrazione = undefined;
+    }
     const keys = Object.keys(changes);
-    keys.forEach((k) => store.setValue(c.id, k, changes[k]));
+    await batch(kind === 'breve' ? t('Riposo breve') : t('Riposo lungo'), () => keys.forEach((k) => apply(k, changes[k])));
     if (keys.length) redraw();
     showRestRecap(sys, before, changes, kind);
   };
@@ -166,19 +299,23 @@ export function renderCharacter(root, id) {
     h('a', { href: '#/', class: 'btn ghost sq', 'aria-label': t('Indietro'), title: t('Tutti i personaggi') }, icon('back')),
     h('div', { class: 'title-wrap' }, portrait, nameInput, h('span', { class: 'chip' }, t(sys.name))),
     h('div', { class: 'topbar-actions' },
+      h('button', { type: 'button', class: 'btn ghost sq undo-btn', title: t('Annulla l\'ultima modifica'), 'aria-label': t('Annulla l\'ultima modifica'), disabled: !us.stack.length, onclick: undo }, icon('undo')),
       h('button', { type: 'button', class: 'btn ghost sq', title: t('Colore della scheda'), 'aria-label': t('Colore della scheda'), onclick: chooseColor }, icon('palette')),
       themeToggle(),
       menuButton([
         sys.levelUp ? { label: t('Sali di livello'), icon: 'up', onClick: async () => {
-          const r = await runLevelUp(sys, store.character(c.id).values, (k, v) => store.setValue(c.id, k, v), redraw);
+          const r = await batch(t('Sali di livello'), () => runLevelUp(sys, store.character(c.id).values, apply, redraw));
           if (r?.homebrew) toast(t('Livello {n} (+{pf} PF massimi). Classe personalizzata: il resto aggiornalo a mano.', { n: r.level, pf: r.hp }), 'ok', 4500);
         } } : null,
-        sys.levelUp ? { label: t('Scendi di livello'), icon: 'down', onClick: () => runLevelDown(sys, store.character(c.id).values, (k, v) => store.setValue(c.id, k, v), redraw) } : null,
+        sys.levelUp ? { label: t('Scendi di livello'), icon: 'down', onClick: () => batch(t('Scendi di livello'), () => runLevelDown(sys, store.character(c.id).values, apply, redraw)) } : null,
         canRest ? { label: t('Riposo breve'), icon: 'sun', onClick: () => rest('breve') } : null,
         canRest ? { label: t('Riposo lungo'), icon: 'moon', onClick: () => rest('lungo') } : null,
         usesSpellList ? { label: t('Elenco incantesimi'), icon: 'book', onClick: openSpellList } : null,
+        sys.status ? { label: t('Elenco condizioni'), icon: 'list', onClick: async () => { await openConditionList(); status?.update(); } } : null,
         ...menuToggles,
         hasWeight(sys) ? { label: weightOn ? t('Disattiva peso e ingombro') : t('Attiva peso e ingombro'), icon: 'weight', onClick: toggleWeight } : null,
+        // lingua dell'interfaccia: la pagina si ricarica e resta sulla scheda
+        { label: LANGS[lang === 'it' ? 'en' : 'it'], icon: 'globe', onClick: () => setLang(lang === 'it' ? 'en' : 'it') },
         { label: t('Esporta (.json)'), icon: 'download', onClick: async () => { download(`${slugify(c.name)}.json`, await withImages(store.exportCharacter(c.id))); toast(t('Scheda esportata')); } },
         { label: t('Stampa / PDF'), icon: 'print', onClick: () => { buildPrint(); window.print(); } },
         { label: t('Duplica'), icon: 'copy', onClick: () => { const d = store.duplicateCharacter(c.id); location.hash = `#/c/${d.id}`; } },
@@ -189,7 +326,7 @@ export function renderCharacter(root, id) {
         } },
       ], { title: t('Altre azioni') })));
 
-  root.append(header, h('main', { class: 'sheet-main' }, sheet.el));
+  root.append(header, h('main', { class: 'sheet-main' }, status?.el, sheet.el));
   requestAnimationFrame(fitName);
   // personaggio appena creato: il nome è già selezionato, basta scrivere
   let fresh = false;

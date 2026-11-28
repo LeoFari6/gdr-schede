@@ -1068,3 +1068,108 @@ dialog.modal h2 { font-size: 1.1rem; margin-bottom: .9rem; }
 @keyframes lvl-up { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .lvl *, .lvl-item, .rest-ico { animation: none !important; } .lvl-burst { display: none; } }
 
+
+/* ---- stato del personaggio: condizioni, indebolimento, concentrazione ---- */
+.status-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; padding: .75rem 0 .1rem; }
+.st-chip { display: inline-flex; align-items: center; gap: .35rem; min-height: 2rem; padding: .25rem .7rem; border: 1px solid var(--accent); border-radius: 999px; background: var(--accent-soft); color: var(--ink); font: inherit; font-size: .86rem; font-weight: 550; cursor: pointer; animation: pop .2s var(--ease); }
+.st-chip .icon { width: 1rem; height: 1rem; color: var(--accent); }
+.st-conc { cursor: default; padding-right: .25rem; }
+.st-conc > span { color: var(--ink-2); font-weight: 500; }
+.st-x { display: grid; place-items: center; width: 1.5rem; height: 1.5rem; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ink-2); cursor: pointer; }
+.st-x:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--ink); }
+.st-x .icon { width: .85rem; height: .85rem; color: currentColor; }
+.st-cond:hover { filter: brightness(1.04); }
+.st-exh { border-style: dashed; }
+.st-dead { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.st-add { color: var(--ink-3); }
+.st-add .icon { width: .95rem; height: .95rem; }
+/* finestra delle condizioni */
+.cond-modal { display: grid; gap: 1.1rem; }
+.cond-block { display: grid; gap: .7rem; }
+.cond-block + .cond-block { padding-top: 1.1rem; border-top: 1px solid var(--line); }
+.cond-h { display: flex; align-items: baseline; justify-content: space-between; gap: .6rem; margin: 0; font-size: .95rem; font-weight: 650; }
+.cond-h small { color: var(--ink-3); font-size: .78rem; font-weight: 400; }
+.cond-chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: .4rem; }
+.cond-chip { display: flex; align-items: center; gap: .5rem; min-height: 2.5rem; padding: .4rem .7rem; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink-2); font: inherit; font-size: .9rem; font-weight: 500; text-align: left; cursor: pointer; transition: border-color .15s, background .15s, color .15s; }
+.cond-chip:hover { border-color: var(--line-2); color: var(--ink); }
+.cond-dot { flex: none; width: 1.1rem; height: 1.1rem; display: grid; place-items: center; border: 1.5px solid var(--line-2); border-radius: 50%; color: transparent; transition: .15s; }
+.cond-dot .icon { width: .7rem; height: .7rem; stroke-width: 3; }
+.cond-chip[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); font-weight: 600; }
+.cond-chip[aria-pressed="true"] .cond-dot { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+.cond-effects { display: grid; gap: .35rem; }
+.cond-eff { display: grid; gap: .1rem; padding: .5rem .7rem; border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0; background: var(--bg-2); font-size: .86rem; animation: pop .18s var(--ease); }
+.cond-eff span { color: var(--ink-2); line-height: 1.4; }
+.cond-none { margin: 0; color: var(--ink-3); font-size: .85rem; }
+.exh-track { display: grid; grid-template-columns: repeat(7, 1fr); gap: .3rem; }
+.exh-step { height: 2.4rem; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink-3); font: inherit; font-weight: 650; font-variant-numeric: tabular-nums; cursor: pointer; transition: .15s; }
+.exh-step:hover { border-color: var(--line-2); color: var(--ink); }
+.exh-step.on { border-color: transparent; background: color-mix(in srgb, var(--accent) var(--p, 70%), var(--paper)); color: var(--accent-ink); }
+.exh-step[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--accent); }
+.exh-step:first-child[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--line-2); color: var(--ink); }
+.exh-step.exh-last.on { background: var(--ink); color: var(--bg); }
+.exh-text { display: grid; gap: .3rem; }
+.exh-row { display: flex; align-items: center; gap: .55rem; font-size: .86rem; color: var(--ink-3); }
+.exh-row.cur { color: var(--ink); font-weight: 550; }
+.exh-badge { flex: none; width: 1.3rem; height: 1.3rem; display: grid; place-items: center; border-radius: 50%; background: var(--bg-2); color: var(--ink-2); font-size: .72rem; font-weight: 700; }
+.exh-row.cur .exh-badge { background: var(--accent); color: var(--accent-ink); }
+@media (max-width: 520px) { .cond-chips { grid-template-columns: 1fr 1fr; } .cond-h { flex-direction: column; gap: .1rem; } }
+/* avviso per il tiro di concentrazione */
+.conc-alert { position: fixed; left: 50%; bottom: calc(1rem + env(safe-area-inset-bottom, 0px)); z-index: 90; transform: translateX(-50%); width: min(30rem, calc(100vw - 2rem)); display: flex; align-items: center; gap: .7rem; padding: .7rem .8rem; border: 1px solid var(--accent); border-radius: 14px; background: var(--paper); color: var(--ink); box-shadow: var(--shadow); animation: conc-in .25s var(--ease); }
+.conc-alert.out { opacity: 0; transform: translate(-50%, 8px); transition: .2s; }
+@keyframes conc-in { from { opacity: 0; transform: translate(-50%, 12px); } }
+.conc-ico { flex: none; width: 2.2rem; height: 2.2rem; display: grid; place-items: center; border-radius: 50%; background: var(--accent-soft); color: var(--accent); }
+.conc-txt { flex: 1; min-width: 0; display: grid; gap: .1rem; font-size: .86rem; }
+.conc-txt span { color: var(--ink-2); }
+.conc-btns { flex: none; display: flex; gap: .35rem; }
+@media (max-width: 520px) { .conc-alert { flex-wrap: wrap; } .conc-btns { width: 100%; justify-content: flex-end; } }
+/* lanciare un incantesimo */
+.cast-btn { flex: none; width: 1.9rem; height: 1.9rem; display: grid; place-items: center; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--accent); cursor: pointer; }
+.cast-btn:hover { background: var(--accent-soft); }
+.cast-btn .icon { width: 1.05rem; height: 1.05rem; }
+.cast-slots { display: flex; flex-wrap: wrap; gap: .45rem; }
+.cast-slot { display: grid; gap: .1rem; padding: .5rem .8rem; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.cast-slot small { color: var(--ink-3); font-size: .76rem; }
+.cast-slot[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.cast-slot:disabled { opacity: .45; cursor: not-allowed; }
+.cast-conc { display: flex; align-items: center; gap: .45rem; margin: 0; font-size: .88rem; color: var(--ink-2); }
+.cast-conc .icon { flex: none; width: 1rem; height: 1rem; color: var(--accent); }
+.undo-btn:disabled { opacity: .35; }
+@media print { .status-bar, .conc-alert { display: none !important; } }
+@media (max-width: 520px) {
+  .sheet-top .topbar-actions { gap: 0; }
+  .sheet-top .topbar-actions .btn.sq { width: 2.15rem; min-width: 0; padding: 0; }
+}
+/* scelta dell'incantesimo di concentrazione */
+.conc-opts { display: grid; gap: .4rem; max-height: min(22rem, 45vh); overflow-y: auto; }
+.conc-opt { display: flex; align-items: center; gap: .7rem; width: 100%; padding: .6rem .75rem; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink); font: inherit; text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }
+.conc-opt:hover, .conc-opt:focus-visible { border-color: var(--accent); background: var(--accent-soft); }
+.conc-opt-ico { flex: none; width: 2rem; height: 2rem; display: grid; place-items: center; border-radius: 50%; background: var(--accent-soft); color: var(--accent); }
+.conc-opt-ico .icon { width: 1rem; height: 1rem; }
+.conc-opt-txt { min-width: 0; display: grid; gap: .1rem; }
+.conc-opt-txt small { color: var(--ink-3); font-size: .8rem; }
+/* condizioni personalizzate */
+.cond-h .cond-manage { font-size: .8rem; color: var(--ink-3); }
+.cond-h .cond-manage .icon { width: .9rem; height: .9rem; }
+.cond-chip.cond-custom { border-style: dashed; }
+.cond-chip.cond-custom[aria-pressed="true"] { border-style: solid; }
+.cond-chip.cond-new { justify-content: center; border-style: dashed; color: var(--ink-3); }
+.cond-chip.cond-new .icon { width: 1rem; height: 1rem; }
+.cond-chip.cond-new:hover { color: var(--accent); border-color: var(--accent); }
+.cl-list { display: grid; gap: .35rem; max-height: min(55vh, 32rem); overflow-y: auto; padding-right: .15rem; }
+.cl-h { display: flex; align-items: center; gap: .45rem; margin: .5rem 0 .1rem; font-size: .82rem; font-weight: 650; color: var(--ink-2); text-transform: uppercase; letter-spacing: .04em; }
+.cl-h:first-child { margin-top: 0; }
+.cl-h small { padding: 0 .45rem; border-radius: 999px; background: var(--bg-2); color: var(--ink-3); font-size: .72rem; letter-spacing: 0; }
+.cl-row { display: flex; align-items: center; gap: .7rem; width: 100%; padding: .55rem .75rem; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink); font: inherit; text-align: left; }
+.cl-txt { flex: 1; min-width: 0; display: grid; gap: .12rem; }
+.cl-txt strong { font-size: .92rem; }
+.cl-txt small { color: var(--ink-3); font-size: .8rem; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.cl-custom { cursor: pointer; border-left: 3px solid var(--accent); }
+.cl-custom:hover { border-color: var(--accent); background: var(--accent-soft); }
+.cl-custom > .icon { flex: none; width: 1rem; height: 1rem; color: var(--ink-3); }
+.cl-empty { margin: 0; padding: .7rem .8rem; border: 1px dashed var(--line-2); border-radius: 10px; color: var(--ink-3); font-size: .85rem; }
+/* swipe tra le tab (telefono) */
+.sheet-page.swipe-from-right { animation: swipe-r .26s var(--ease); }
+.sheet-page.swipe-from-left { animation: swipe-l .26s var(--ease); }
+@keyframes swipe-r { from { opacity: .3; transform: translateX(28px); } }
+@keyframes swipe-l { from { opacity: .3; transform: translateX(-28px); } }
+@media (prefers-reduced-motion: reduce) { .sheet-page.swipe-from-right, .sheet-page.swipe-from-left { animation: none; } }

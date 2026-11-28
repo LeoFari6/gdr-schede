@@ -183,6 +183,7 @@ function spellcasting(n) {
         // divisi per livello (trucchetti, 1°…9°), ogni riga su una linea che scorre di lato
         key: `incantesimi${sfx}`, label: '', type: 'list',
         groupBy: 'liv', groups: caster.groups, scroll: true,
+        cast: { slots: `slot${n === 1 ? '' : n}` }, // pulsante per lanciare: consuma uno slot di questa classe
         itemLabel: ['conosciuto', 'conosciuti'], countCheck: { key: 'prep', label: 'preparati' }, countExclude: { key: 'sempre', label: 'sempre' }, addLabel: 'Aggiungi',
         emptyText: 'Nessun incantesimo a questo livello: i livelli compaiono man mano che si sbloccano.',
         columns: [
@@ -215,6 +216,8 @@ export const DND5E = {
   id: 'dnd5e',
   name: 'D&D 5ª edizione',
   levelUp: true, // voce "Sali di livello" nel menu della scheda (vedi levelup.js)
+  // condizioni, indebolimento e concentrazione in cima alla scheda (vedi status.js)
+  status: { hp: 'pf', save: 'ts_cos' },
   theme: 'fantasy', // titoli e numeri con un carattere graziato
   // Cosa recupera ogni riposo (menu ⋯ della scheda). Gli usi dei privilegi si
   // recuperano in base alla loro ricarica, senza bisogno di regole qui.
