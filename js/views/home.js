@@ -24,7 +24,7 @@ export function renderHome(root) {
   builtins.sort((a, b) => (b.id === 'dnd5e') - (a.id === 'dnd5e'));
 
   const header = h('header', { class: 'topbar' },
-    h('div', { class: 'brand' }, h('h1', {}, t('Schede GdR'))),
+    h('div', { class: 'brand' }, h('img', { class: 'brand-logo', src: 'icons/icon-192.png', alt: '' }), h('h1', {}, t('Schede GdR'))),
     h('div', { class: 'topbar-actions' },
       langButton(),
       themeToggle(),

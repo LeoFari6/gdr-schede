@@ -164,9 +164,10 @@ function renderSection(s, ctx) {
 }
 
 // Barra di una risorsa trascinabile (es. i PF): toccando o trascinando, il valore segue il dito
-// (da 0 al massimo). Con i temporanei la barra è lunga massimo + temporanei, come quando si vede.
+// (da 0 al massimo). Con i temporanei la barra è lunga massimo + temporanei, come quando si vede:
+// trascinando a sinistra si tolgono prima i temporanei, poi i punti normali.
 // Da tastiera: frecce ±1, Home = 0, Fine = massimo.
-function dragBar(bar, f, ctx, tempVal) {
+function dragBar(bar, f, ctx, tempVal, tempKey) {
   const zone = h('div', { class: 'bar-drag', role: 'slider', tabindex: '0', 'aria-label': tr(f.label) || f.key });
   zone.append(bar);
   const nums = () => {
@@ -181,23 +182,45 @@ function dragBar(bar, f, ctx, tempVal) {
     if (n === cur) return;
     ctx.set(f.key, n >= max ? undefined : n); // al massimo: "pieno"
   };
+  const setTemp = (n) => {
+    const v = Math.max(0, Math.round(n));
+    if (v !== tempVal()) ctx.set(tempKey, v > 0 ? v : undefined);
+  };
+  // stato all'inizio del trascinamento: la barra resta della stessa lunghezza finché non lasci
+  let start = null;
+  const begin = () => {
+    const { max, cur } = nums();
+    const t = tempVal ? tempVal() : 0;
+    start = { cur, t, total: tempVal ? Math.max(max, cur) + t : max };
+    bar._lock = start.total;
+  };
   const fromX = (x) => {
     const r = bar.getBoundingClientRect();
-    const { max, cur } = nums();
-    const total = tempVal ? Math.max(max, cur) + tempVal() : max;
-    setVal(Math.max(0, Math.min(1, (x - r.left) / (r.width || 1))) * total);
+    const p = Math.max(0, Math.min(1, (x - r.left) / (r.width || 1))) * start.total;
+    if (!tempVal) return setVal(p);
+    // la barra è: punti normali | temporanei | vuoto
+    if (p <= start.cur) { setTemp(0); setVal(p); } // sotto i punti normali: temporanei finiti
+    else if (p <= start.cur + start.t) { setVal(start.cur); setTemp(p - start.cur); } // dentro i temporanei
+    else { setTemp(start.t); setVal(p - start.t); } // oltre: si curano i punti normali
   };
   let dragging = false;
   zone.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
     dragging = true;
+    begin();
     zone.classList.add('dragging');
     try { zone.setPointerCapture(e.pointerId); } catch { /* va bene anche senza */ }
     fromX(e.clientX);
   });
   zone.addEventListener('pointermove', (e) => { if (dragging) fromX(e.clientX); });
-  const end = () => { dragging = false; zone.classList.remove('dragging'); };
+  const end = () => {
+    if (!dragging) return;
+    dragging = false;
+    zone.classList.remove('dragging');
+    delete bar._lock;
+    bar._redraw?.(); // la barra torna alla lunghezza giusta (massimo + temporanei rimasti)
+  };
   zone.addEventListener('pointerup', end);
   zone.addEventListener('pointercancel', end);
   zone.addEventListener('keydown', (e) => {
@@ -205,6 +228,9 @@ function dragBar(bar, f, ctx, tempVal) {
     const map = { ArrowLeft: cur - 1, ArrowDown: cur - 1, ArrowRight: cur + 1, ArrowUp: cur + 1, Home: 0, End: max };
     if (!(e.key in map)) return;
     e.preventDefault();
+    const t = tempVal ? tempVal() : 0;
+    if (t > 0 && (e.key === 'ArrowLeft' || e.key === 'ArrowDown')) return setTemp(t - 1); // prima i temporanei
+    if (t > 0 && e.key === 'Home') setTemp(0);
     setVal(map[e.key]);
   });
   ctx.updaters.push(() => {
@@ -422,7 +448,7 @@ const FIELD_RENDERERS = {
       ctx.set(f.key, next);
       return true;
     };
-    ctx.updaters.push(() => {
+    const draw = () => {
       const eng = ctx.getEngine();
       const cur = eng.safe(() => eng.value(f));
       const mx = eng.safe(() => eng.max(f));
@@ -439,20 +465,22 @@ const FIELD_RENDERERS = {
       if (tempKey) {
         // con i temporanei la barra si allunga: massimo + temporanei, e il pezzo in più ha un altro colore
         const t = tempVal();
-        const total = mx.ok ? Math.max(mx.value, cur.ok ? cur.value : 0) + t : 0;
+        const total = bar._lock ?? (mx.ok ? Math.max(mx.value, cur.ok ? cur.value : 0) + t : 0);
         bar.firstChild.style.width = total > 0 && cur.ok ? `${Math.max(0, Math.min(100, (cur.value / total) * 100))}%` : `${pct}%`;
         bar.lastChild.style.width = total > 0 ? `${(t / total) * 100}%` : '0%';
         if (document.activeElement !== tempInput) tempInput.value = t || '';
         temp.classList.toggle('on', t > 0);
       } else bar.firstChild.style.width = `${pct}%`;
-    });
+    };
+    bar._redraw = draw;
+    ctx.updaters.push(draw);
     wrap.append(h('div', { class: 'stack' }, temp ? h('div', { class: 'res-head' }, label(f), temp) : label(f),
       h('div', { class: 'res' },
         holdRepeat(h('button', { type: 'button', class: 'btn sq hold', 'aria-label': tr('Diminuisci') }, '−'), () => step(-1)),
         input, max,
         holdRepeat(h('button', { type: 'button', class: 'btn sq hold', 'aria-label': tr('Aumenta') }, '+'), () => step(1)),
         h('button', { type: 'button', class: 'btn ghost sq small', title: tr('Riporta al massimo'), onclick: () => ctx.set(f.key, undefined) }, '↺')),
-      ctx.print ? bar : dragBar(bar, f, ctx, tempKey ? tempVal : null)));
+      ctx.print ? bar : dragBar(bar, f, ctx, tempKey ? tempVal : null, tempKey)));
   },
 
   // File audio (es. musiche o effetti nelle note): salvati nel browser come le immagini, con un
