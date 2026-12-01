@@ -1,7 +1,7 @@
 {
   "name": "gdr-schede",
   "version": "1.0.0",
-  "description": "Schede personaggio per D&D 5ª edizione e generiche, da usare al tavolo",
+  "description": "Schede personaggio per D&D 5ª edizione e Cyberpunk RED, da usare al tavolo",
   "type": "module",
   "private": true,
   "scripts": {

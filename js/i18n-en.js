@@ -389,7 +389,6 @@ export const EN = {
   "Cosa è successo…": "What happened…",
   "Costituzione": "Constitution",
   "Crea": "Create",
-  "Crea il tuo primo personaggio: scheda di D&D 5ª edizione oppure generica. Tutto resta salvato in questo browser.": "Create your first character: a D&D 5th edition sheet or a generic one. Everything stays saved in this browser.",
   "D&D 5ª edizione": "D&D 5th edition",
   "Da dove viene, cosa ha vissuto, cosa cerca… Tocca per scrivere.": "Where they come from, what they've been through, what they're looking for… Tap to write.",
   "dadi vita": "hit dice",
