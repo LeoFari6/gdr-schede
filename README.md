@@ -6,7 +6,7 @@
 
 <p align="center">
   Schede personaggio per <b>D&D 5ª edizione</b> e <b>Cyberpunk RED</b>, da usare al tavolo.<br>
-  <a href="https://leofari6.github.io/gdr-schede/"><b>▶ Apri l'app</b></a>
+  <a href="https://leofari6.github.io/gdr-schede/"><b>▶ Apri</b></a>
 </p>
 
 ---
@@ -32,16 +32,6 @@ creare un account. Funziona anche senza internet.
 - **Italiano e inglese**, tema chiaro e scuro.
 - **Backup**: esporta e importa i personaggi in un file, oppure stampali in PDF.
 
-## Come installarla
-
-Non serve nessuno store: apri il link e aggiungila alla schermata Home.
-
-| Dispositivo | Come fare |
-|---|---|
-| **iPhone / iPad** | Apri il link con **Safari** → tasto *Condividi* → **Aggiungi alla schermata Home** |
-| **Android** | Apri il link con **Chrome** → menu ⋮ → **Installa app** (o *Aggiungi a schermata Home*) |
-| **Computer** | Apri il link con **Chrome** o **Edge** → icona di installazione nella barra degli indirizzi |
-
 Dopo la prima apertura funziona anche offline. Gli aggiornamenti arrivano da soli
 la volta successiva che la apri con internet.
 
@@ -51,8 +41,6 @@ Personaggi, immagini e audio restano **solo sul tuo dispositivo**, salvati nel b
 non vengono inviati da nessuna parte. Per passarli su un altro dispositivo o tenerne
 una copia, usa **Esporta** dal menu ⋯ e poi **Importa** sull'altro dispositivo.
 
-> Se cancelli i dati del browser o disinstalli l'app, i personaggi si perdono:
-> fai un backup ogni tanto.
 
 ## Note legali
 
