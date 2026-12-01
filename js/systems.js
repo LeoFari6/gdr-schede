@@ -239,7 +239,8 @@ export const DND5E = {
   // vista compatta della finestra mobile: [tab, sezioni]
   compact: [
     ['Partita', ['combattimento', 'pf', 'attacchi']],
-    ['Abilità', ['salvezza', 'abilita']],
+    ['Abilità', ['caratteristiche', 'salvezza', 'abilita']],
+    ['Equipaggiamento', ['equip', 'monete']],
     ['Incantesimi', ['magia', 'magia_2']],
     ['Privilegi', ['competenze', 'privilegi_classe', 'privilegi_classe_2', 'privilegi_razza', 'privilegi_background', 'privilegi_altri']],
   ],
@@ -269,7 +270,8 @@ export const DND5E = {
       fields: DND_STATS.map(([key, label]) => ({ key, label, type: 'stat', default: 10, mod: 'floor((@this - 10) / 2)' })),
     },
     {
-      id: 'combattimento', title: 'Combattimento', tab: 'Principale', columns: 5, tiles: true,
+      // valori da avere sempre sotto mano (non solo in combattimento: anche percezione passiva e velocità)
+      id: 'combattimento', title: 'In gioco', tab: 'Principale', columns: 5, tiles: true,
       fields: [
         { key: 'ca', label: 'Classe armatura', type: 'number', default: 10 },
         { key: 'iniziativa', label: 'Iniziativa', type: 'computed', formula: '@des_mod', signed: true },
@@ -306,6 +308,7 @@ export const DND5E = {
       id: 'abilita', title: 'Abilità', tab: 'Principale', columns: 3,
       fields: DND_SKILLS.map(([key, label, stat]) => ({
         key, label: `${label} (${statShort[stat]})`, type: 'skill', levels: 2, signed: true, formula: `@${stat}_mod + @this * @comp`,
+        ...(key === 'percezione' ? { passive: 'perc_passiva' } : {}), // accanto al nome: il valore passivo
       })),
     },
     {

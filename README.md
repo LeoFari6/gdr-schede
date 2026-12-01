@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  Character sheets for <b>D&D 5th edition</b> and <b>Cyberpunk RED</b>, made for the gaming table.<br>
+  Character sheets for <b>D&D 5th edition</b>, <b>D&D 5.5 (2024)</b> and <b>Cyberpunk RED</b>, made for the gaming table.<br>
   <a href="https://leofari6.github.io/gdr-schede/"><b>▶ Open</b></a>
 </p>
 

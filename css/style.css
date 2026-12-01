@@ -1243,10 +1243,24 @@ input[type="checkbox"].switch:checked { background: var(--accent); }
 
 /* finestra mobile (sempre in primo piano): vista compatta della scheda */
 body.floatwin { margin: 0; }
-.pip-root { padding: 0 .75rem 2rem; }
-.pip-head { position: sticky; top: 0; z-index: 25; display: flex; align-items: center; gap: .5rem; padding: .5rem 0 .35rem; background: var(--bg); }
-.pip-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-display); font-size: 1.1rem; font-weight: 650; }
-.pip-head.cyber .pip-name { text-transform: uppercase; letter-spacing: .06em; }
-body.floatwin .status-bar { padding-top: .15rem; }
-body.floatwin .tabs { top: 2.85rem; margin: 0 -.75rem .7rem; padding: .3rem .75rem 0; }
+.pip-root { min-width: 340px; padding: 0 .75rem 2rem; } /* sotto questa larghezza si rimpicciolisce (vedi fitPip) */
+.pip-bar { display: flex; align-items: flex-start; gap: .4rem; padding-top: .45rem; }
+.pip-bar > .status-bar, .pip-bar-sp { flex: 1; min-width: 0; padding-top: 0; }
+.pip-bar > .undo-btn { flex: none; }
+/* finestra mobile: condizioni ed effetti su una sola riga che scorre di lato (concentrazione per prima) */
+.pip-bar > .status-bar { flex-wrap: nowrap; align-items: center; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; padding-bottom: .15rem; }
+.pip-bar > .status-bar::-webkit-scrollbar { display: none; }
+.pip-bar > .status-bar > * { flex: none; white-space: nowrap; }
+.pip-bar > .undo-btn { align-self: center; }
+/* scheda normale: sopra ciò che è attivo, su una riga che scorre di lato; sotto i pulsanti fissi */
+.status-bar.st-split { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: .35rem; }
+.st-active { display: flex; align-items: center; gap: .4rem; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; padding-bottom: .1rem; }
+.st-active::-webkit-scrollbar { display: none; }
+.st-active > * { flex: none; white-space: nowrap; }
+.st-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+body.floatwin .tabs { top: 0; margin: 0 -.75rem .7rem; padding: .3rem .75rem 0; }
 body.floatwin .sec { margin-bottom: .7rem; }
+
+/* valore passivo sotto il nome dell'abilità (es. Percezione) */
+.skill-passive { display: block; margin-top: -.1rem; color: var(--ink-3); font-size: .74rem; font-weight: 500; line-height: 1.25; font-variant-numeric: tabular-nums; white-space: nowrap; flex-basis: 100%; } /* sotto il nome, come un sottotesto */
+.skill-row .skill-name:has(.skill-passive) { flex-wrap: wrap; row-gap: 0; }

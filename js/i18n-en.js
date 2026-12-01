@@ -2,6 +2,9 @@
 // Chiave = testo italiano usato nel codice (vedi i18n.js); valore = testo inglese.
 /* eslint-disable quotes */
 export const EN = {
+  "In gioco": "At the table",
+  "passiva {n}": "passive {n}",
+  "Valore passivo": "Passive value",
   "Partita": "Game",
   "Finestra mobile": "Floating window",
   "Finestra mobile: la scheda resta sopra le altre finestre": "Floating window: the sheet stays on top of other windows",

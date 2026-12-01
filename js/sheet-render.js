@@ -423,6 +423,12 @@ const FIELD_RENDERERS = {
     // "Acrobazia (Des)" → nome + caratteristica in piccolo
     const m = /^(.*?)\s*\(([^()]+)\)$/.exec(tr(f.label) || '');
     const name = h('span', { class: 'skill-name' }, m ? m[1] : tr(f.label), m ? h('small', { class: 'skill-stat' }, m[2]) : null);
+    // passive: valore passivo da mostrare sotto il nome (es. Percezione → percezione passiva)
+    if (f.passive) {
+      const pas = h('small', { class: 'skill-passive', title: tr('Valore passivo') });
+      ctx.updaters.push(() => { const e = ctx.getEngine(); const r = e.safe(() => e.resolve(f.passive)); pas.textContent = r.ok ? tr('passiva {n}', { n: r.value }) : ''; });
+      name.append(pas);
+    }
     row.append(d.el, name, pips);
     wrap.append(row);
   },

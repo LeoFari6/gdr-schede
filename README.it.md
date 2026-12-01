@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  Schede personaggio per <b>D&D 5ª edizione</b> e <b>Cyberpunk RED</b>, da usare al tavolo.<br>
+  Schede personaggio per <b>D&D 5ª edizione</b>, <b>D&D 5.5 (2024)</b> e <b>Cyberpunk RED</b>, da usare al tavolo.<br>
   <a href="https://leofari6.github.io/gdr-schede/"><b>▶ Apri</b></a>
 </p>
 

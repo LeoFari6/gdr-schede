@@ -24,6 +24,18 @@ const lastTab = new Map();
 // finestre (es. accanto alla mappa di Owlbear). Solo Chrome ed Edge da computer
 // (Document Picture-in-Picture). È collegata alla scheda: le modifiche valgono in entrambe.
 let pip = null; // { win, id, tab, view: { sheet, status } }
+// Larghezza minima della vista compatta: sotto questa misura i riquadri si accavallerebbero.
+// Se la finestra diventa più stretta si prova a riallargarla; se il browser non lo permette,
+// il contenuto si rimpicciolisce in proporzione (resta impaginato come a PIP_MIN px).
+const PIP_MIN = { w: 340, h: 320 };
+function fitPip(win) {
+  const w = win.innerWidth, hgt = win.innerHeight;
+  if (w < PIP_MIN.w || hgt < PIP_MIN.h) {
+    try { win.resizeTo(Math.max(win.outerWidth, win.outerWidth - w + PIP_MIN.w), Math.max(win.outerHeight, win.outerHeight - hgt + PIP_MIN.h)); } catch { /* non permesso: si rimpicciolisce */ }
+  }
+  const root = win.document.querySelector('.pip-root');
+  if (root) root.style.zoom = win.innerWidth < PIP_MIN.w ? String(Math.max(0.6, win.innerWidth / PIP_MIN.w)) : '';
+}
 /** Chiude la finestra mobile (se è di un altro personaggio di `keepId`, o sempre). */
 export function closePip(keepId) {
   if (!pip || pip.id === keepId) return;
@@ -289,7 +301,7 @@ export function renderCharacter(root, id) {
     sysId: sys.id, // condizioni dell'elenco di questa scheda
     set: (key, v) => { apply(key, v); updateStatus(); },
   });
-  const status = sys.status ? statusBar(statusConfig()) : null;
+  const status = sys.status ? statusBar({ ...statusConfig(), split: true }) : null; // attivi sopra, pulsanti sotto
   statusNow = { apply, update: updateStatus };
 
   applyAccent(document.documentElement, c.options?.accent);
@@ -319,11 +331,13 @@ export function renderCharacter(root, id) {
       onChange: (key, v) => { handleChange(key, v); sheet.refresh(); status?.update(); pip?.view?.status?.update(); },
     });
     const pipStatus = sys.status ? statusBar(statusConfig()) : null;
-    const head = h('header', { class: `pip-head${sys.theme ? ` ${sys.theme}` : ''}` },
-      h('strong', { class: 'pip-name' }, cur.name),
+    // niente intestazione (più spazio): Annulla sta fisso a destra di condizioni e concentrazione
+    const bar = h('div', { class: 'pip-bar' },
+      pipStatus?.el || h('span', { class: 'pip-bar-sp' }),
       h('button', { type: 'button', class: 'btn ghost sq undo-btn', title: t('Annulla l\'ultima modifica'), 'aria-label': t('Annulla l\'ultima modifica'), disabled: !us.stack.length, onclick: undo }, icon('undo')));
-    doc.body.replaceChildren(h('div', { class: 'pip-root' }, head, pipStatus?.el, compact.el));
+    doc.body.replaceChildren(h('div', { class: 'pip-root' }, bar, compact.el));
     pip.view = { sheet: compact, status: pipStatus };
+    fitPip(win);
   };
   const openPip = async () => {
     if (pip && !pip.win.closed) { const same = pip.id === c.id; closePip(); if (same) return; } // stesso pulsante: chiude
@@ -338,6 +352,7 @@ export function renderCharacter(root, id) {
     doc.addEventListener('pointerdown', () => setUiDoc(doc), true); // finestre e messaggi si aprono lì
     doc.addEventListener('keydown', undoKey);
     win.addEventListener('pagehide', () => { if (pip?.win === win) { pip = null; setUiDoc(null); } });
+    win.addEventListener('resize', () => fitPip(win));
     pip = { win, id: c.id, tab: 'Partita', view: null };
     mountPip(win);
   };

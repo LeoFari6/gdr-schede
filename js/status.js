@@ -47,8 +47,18 @@ const exhaustion = (values) => Math.max(0, Math.min(MAX_EXHAUSTION, Math.floor(N
  * `effects()` = true se gli effetti a tempo sono attivi per questo personaggio.
  * Restituisce { el, update }.
  */
-export function statusBar({ values, set, spells = () => [], effects = () => false, exhaustionMode, sysId }) {
-  const el = h('div', { class: 'status-bar' });
+// `split`: due righe, sopra ciò che è attivo (scorre di lato), sotto i pulsanti fissi (scheda normale);
+// senza, tutto su una riga che scorre (finestra mobile).
+export function statusBar({ values, set, spells = () => [], effects = () => false, exhaustionMode, sysId, split = false }) {
+  const el = h('div', { class: `status-bar${split ? ' st-split' : ''}` });
+  // la riga che scorre di lato: con la rotellina del mouse si scorre anche in verticale
+  const active = split ? h('div', { class: 'st-active' }) : el;
+  const actions = split ? h('div', { class: 'st-actions' }) : null;
+  active.addEventListener('wheel', (e) => {
+    if (active.scrollWidth <= active.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    active.scrollLeft += e.deltaY;
+    e.preventDefault();
+  }, { passive: false });
 
   const toggleCond = (id, on) => {
     const v = values();
@@ -183,7 +193,7 @@ export function statusBar({ values, set, spells = () => [], effects = () => fals
     const conc = String(v._concentrazione || '').trim();
     const on = condList(v, sysId);
     const n = exhaustion(v);
-    el.replaceChildren(...[
+    const chips = [
       conc ? h('span', { class: 'st-chip st-conc' },
         icon('target'), h('span', {}, t('Concentrazione')), h('b', {}, conc),
         h('button', { type: 'button', class: 'st-x', title: t('Termina la concentrazione'), 'aria-label': t('Termina la concentrazione'),
@@ -194,12 +204,22 @@ export function statusBar({ values, set, spells = () => [], effects = () => fals
       }),
       n ? h('button', { type: 'button', class: `st-chip st-cond st-exh${n >= MAX_EXHAUSTION ? ' st-dead' : ''}`, title: exhaustionRows(n, exhaustionMode).join(' · '), onclick: openConditions },
         t('Indebolimento {n}', { n })) : null,
+      ...effs.map((e) => effectChip(e, () => editEff(e))),
+    ].filter(Boolean);
+    // prima tutto ciò che è attivo (concentrazione per prima), poi i pulsanti per aggiungere
+    const buttons = [
       h('button', { type: 'button', class: 'btn ghost small st-add', onclick: openConditions }, icon('plus'), h('span', {}, t('Condizione'))),
       conc ? null : h('button', { type: 'button', class: 'btn ghost small st-add', onclick: startConcentration }, icon('target'), h('span', {}, t('Concentrazione'))),
-      ...effs.map((e) => effectChip(e, () => editEff(e))),
       effects() ? h('button', { type: 'button', class: 'btn ghost small st-add', onclick: () => editEff(null) }, icon('hourglass'), h('span', {}, t('Effetto'))) : null,
       effs.length ? h('button', { type: 'button', class: 'btn small st-turn', title: t('Toglie un round a tutti gli effetti'), onclick: endTurn }, icon('next'), h('span', {}, t('Fine turno'))) : null,
-    ].filter(Boolean));
+    ].filter(Boolean);
+    if (!split) { el.replaceChildren(...chips, ...buttons); return; }
+    const x = active.scrollLeft;
+    active.replaceChildren(...chips);
+    active.hidden = !chips.length;
+    active.scrollLeft = x; // aggiornando non si torna all'inizio della riga
+    actions.replaceChildren(...buttons);
+    if (!el.firstChild) el.append(active, actions);
   };
   update();
   return { el, update };
