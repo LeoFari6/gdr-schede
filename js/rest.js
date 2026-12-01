@@ -3,6 +3,7 @@ import { Engine, allFields, normalizeFeature, normalizeCounter, counterMax } fro
 import { interpolate } from './formula.js';
 import { h, modal, icon, toast } from './ui.js';
 import { t, tValues } from './i18n.js';
+import { effectList } from './effects.js';
 
 /**
  * Righe del riepilogo per le modifiche `changes` di applyRest (valori prima: `values`).
@@ -20,6 +21,7 @@ export function describeRest(system, values, changes) {
   for (const key of Object.keys(changes)) {
     // stato del personaggio (status.js): indebolimento e concentrazione
     if (key === '_indebolimento') { add({ label: t('Indebolimento'), from: Number(values[key]) || 0, to: Number(changes[key]) || 0, hint: t('livello') }); continue; }
+    if (key === '_effetti') { add({ label: t('Effetti a tempo'), from: effectList(values).length, to: effectList({ _effetti: changes[key] }).length, hint: t('attivi') }); continue; }
     if (key === '_concentrazione') { if (values[key]) add({ label: t('Concentrazione'), from: String(values[key]), to: t('terminata') }); continue; }
     const f = fields.get(key);
     if (!f) continue;

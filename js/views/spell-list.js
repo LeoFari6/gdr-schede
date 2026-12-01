@@ -3,19 +3,21 @@
 import { h, icon, btn, modal, toast, confirmDialog, pickFile, download } from '../ui.js';
 import { autoGrow } from '../richtext.js';
 import { t } from '../i18n.js';
+import { sheetName } from '../conditions.js';
 import {
   loadSpells, saveSpells, clearSpells, spellsFromCSV, spellsToCSV, mergeSpells, sortSpells, blankSpell, SCHOOLS_IT,
 } from '../spells.js';
 
 const levelLabel = (n) => (n === 0 ? t('Trucchetto') : t('{n}° livello', { n }));
 
-export async function openSpellList() {
-  let list = sortSpells(loadSpells() || []);
+// sysId = scheda a cui appartiene l'elenco (D&D 5e e D&D 5.5 hanno elenchi separati)
+export async function openSpellList(sysId) {
+  let list = sortSpells(loadSpells(sysId) || []);
   let query = '';
   let level = 'tutti';
 
   const save = (next) => {
-    try { saveSpells(sortSpells(next)); list = sortSpells(next); return true; } catch (e) { toast(e.message, 'error', 5000); return false; }
+    try { saveSpells(sortSpells(next), sysId); list = sortSpells(next); return true; } catch (e) { toast(e.message, 'error', 5000); return false; }
   };
 
   const count = h('span', { class: 'spl-count' });
@@ -125,7 +127,7 @@ export async function openSpellList() {
   const clearAll = async () => {
     if (!list.length) return;
     if (!(await confirmDialog(t('Svuotare l\'elenco?'), t('Verranno tolti tutti i {n} incantesimi da questo dispositivo, comprese le tue modifiche. Le schede non cambiano. Se vuoi tenerne una copia, prima esportalo in CSV.', { n: list.length }), t('Svuota'), true))) return;
-    clearSpells();
+    clearSpells(sysId);
     list = [];
     toast(t('Elenco svuotato'));
     draw();
@@ -133,7 +135,7 @@ export async function openSpellList() {
 
   draw();
   await modal({
-    title: t('Elenco incantesimi'),
+    title: `${t('Elenco incantesimi')} · ${sheetName(sysId)}`,
     wide: true,
     body: h('div', { class: 'spl' },
       h('div', { class: 'spl-tools' },

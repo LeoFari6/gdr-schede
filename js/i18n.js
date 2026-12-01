@@ -14,8 +14,14 @@ function initialLang() {
     const saved = localStorage.getItem(KEY);
     if (saved && saved in LANGS) return saved;
   } catch { /* archivio non disponibile */ }
-  const nav = typeof navigator !== 'undefined' ? String(navigator.language || '') : '';
-  return !nav || /^it\b/i.test(nav) ? 'it' : 'en';
+  return inItaly() ? 'it' : 'en';
+}
+
+// Primo avvio: italiano solo se il dispositivo è sul fuso orario italiano, altrimenti inglese.
+// Si guarda solo l'impostazione del dispositivo: nessuna posizione, nessuna richiesta in rete.
+const IT_ZONES = ['Europe/Rome', 'Europe/San_Marino', 'Europe/Vatican'];
+function inItaly() {
+  try { return IT_ZONES.includes(Intl.DateTimeFormat().resolvedOptions().timeZone); } catch { return false; }
 }
 
 export const lang = initialLang();

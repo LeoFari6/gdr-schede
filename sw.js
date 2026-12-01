@@ -1,11 +1,11 @@
 // Service worker: rende l'app utilizzabile offline.
 // Strategia "network first" per avere sempre l'ultima versione quando c'è
 // connessione, con ripiego sulla cache quando si è offline.
-const CACHE = 'gdr-schede-v83';
+const CACHE = 'gdr-schede-v108';
 const ASSETS = [
-  './', './index.html', './manifest.webmanifest', './css/style.css',
+  './', './manifest.webmanifest', './css/style.css',
   './js/app.js', './js/ui.js', './js/store.js', './js/theme.js', './js/formula.js',
-  './js/engine.js', './js/systems.js', './js/sheet-render.js', './js/richtext.js', './js/spells.js', './js/images.js', './js/tables.js', './js/i18n.js', './js/i18n-en.js', './js/cropper.js', './js/audio-trim.js', './js/status.js', './js/conditions.js', './js/levelup.js', './js/rest.js',
+  './js/engine.js', './js/systems.js', './js/sheet-render.js', './js/richtext.js', './js/spells.js', './js/images.js', './js/tables.js', './js/i18n.js', './js/i18n-en.js', './js/cropper.js', './js/audio-trim.js', './js/status.js', './js/conditions.js', './js/levelup.js', './js/rest.js', './js/device.js', './js/effects.js', './js/settings.js',
   './js/views/home.js', './js/views/sheet.js', './js/views/spell-list.js',
   './icons/icon-64.png', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
 ];
@@ -30,6 +30,7 @@ self.addEventListener('fetch', (e) => {
         caches.open(CACHE).then((c) => c.put(e.request, copy));
         return res;
       })
-      .catch(() => caches.match(e.request, { ignoreSearch: true }).then((r) => r || caches.match('./index.html'))),
+      // offline: il file dalla cache; per le pagine, la pagina principale ("./": alcuni server reindirizzano index.html)
+      .catch(() => caches.match(e.request, { ignoreSearch: true }).then((r) => r || caches.match('./'))),
   );
 });

@@ -1,5 +1,6 @@
 // Persistenza in localStorage + import/export JSON.
 import { BUILTIN_SYSTEMS } from './systems.js';
+import { valuesSnapshot, isUntouched } from './engine.js';
 import { uid } from './ui.js';
 import { t } from './i18n.js';
 
@@ -92,10 +93,32 @@ export const store = {
     persist();
   },
 
+  // ---- personaggi appena creati e lasciati vuoti -------------------------
+  // Un personaggio nuovo viene "segnato" con com'era alla creazione: se lo lasci senza
+  // cambiare niente (nome, valori), uscendo dalla scheda viene eliminato.
+  markFresh(id) {
+    const c = this.character(id);
+    if (!c) return;
+    c.fresh = { name: c.name, values: valuesSnapshot(c.values) };
+    persist();
+  },
+  /** Elimina i personaggi nuovi rimasti intatti (tranne `exceptId`); toglie il segno agli altri. Restituisce quanti ne ha eliminati. */
+  cleanupFresh(exceptId) {
+    let removed = 0, changed = false;
+    for (const c of [...state.characters]) {
+      if (!c.fresh || c.id === exceptId) continue;
+      if (isUntouched(c)) { state.characters = state.characters.filter((x) => x !== c); removed++; } else delete c.fresh;
+      changed = true;
+    }
+    if (changed) persist();
+    return removed;
+  },
+
   duplicateCharacter(id) {
     const src = this.character(id);
     if (!src) return null;
     const c = { ...clone(src), id: `p_${uid()}`, name: `${src.name} (${t('copia')})`, createdAt: now(), updatedAt: now() };
+    delete c.fresh;
     state.characters.push(c);
     persist();
     return c;
@@ -113,10 +136,12 @@ export const store = {
   // ---- export --------------------------------------------------------
   exportCharacter(id) {
     const c = this.character(id);
-    return { format: FORMAT, formatVersion: FORMAT_VERSION, type: 'character', exportedAt: new Date().toISOString(), character: clone(c) };
+    const character = clone(c);
+    delete character.fresh;
+    return { format: FORMAT, formatVersion: FORMAT_VERSION, type: 'character', exportedAt: new Date().toISOString(), character };
   },
   exportAll() {
-    return { format: FORMAT, formatVersion: FORMAT_VERSION, type: 'backup', exportedAt: new Date().toISOString(), characters: clone(state.characters), settings: clone(state.settings) };
+    return { format: FORMAT, formatVersion: FORMAT_VERSION, type: 'backup', exportedAt: new Date().toISOString(), characters: clone(state.characters).map(({ fresh, ...c }) => c), settings: clone(state.settings) };
   },
 
   // ---- import --------------------------------------------------------
@@ -132,6 +157,7 @@ export const store = {
       if (!this.system(c.systemId)) report.warnings.push(t('"{nome}": usa un modello di scheda non disponibile ({id})', { nome: c.name, id: c.systemId }));
       if (!c.id || this.character(c.id)) c.id = `p_${uid()}`;
       c.values = c.values || {};
+      delete c.fresh;
       c.updatedAt = now();
       state.characters.push(c);
       report.characters++;

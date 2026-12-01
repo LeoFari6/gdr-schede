@@ -1,4 +1,4 @@
-// Schede incluse nell'app (D&D 5e e Cyberpunk RED). Contengono solo nomi di
+// Schede incluse nell'app (D&D 5e, D&D 5.5 con le regole 2024 e Cyberpunk RED). Contengono solo nomi di
 // statistiche e regole di calcolo, nessun testo dei manuali.
 
 const DND_STATS = [
@@ -115,7 +115,8 @@ const SPELLCASTER_TYPE = {
 };
 
 // Campi di appoggio (nascosti) e formule degli slot per la classe n (1 o 2).
-function casterFields(n) {
+// ed = '2014' o '2024' (nel 2024 Paladino e Ranger hanno gli slot già dal 1° livello).
+function casterFields(n, ed = '2014') {
   const sfx = n === 1 ? '' : `_${n}`;
   const cls = n === 1 ? 'classe' : 'classe_2';
   const L = `min(@${n === 1 ? 'livello' : 'livello_2'}, 20)`;
@@ -133,7 +134,7 @@ function casterFields(n) {
       { key: `tipo_inc${sfx}`, label: 'Tipo di incantatore', type: 'computed', hidden: true, formula: typeFormula },
       {
         key: `liv_inc${sfx}`, label: 'Livello da incantatore', type: 'computed', hidden: true,
-        formula: `if(${tipo} == "pieno", ${L}, if(${tipo} == "mezzo", if(${L} < 2, 0, ceil(${L} / 2)), if(${tipo} == "artefice", ceil(${L} / 2), if(${tipo} == "terzo", if(${L} < 3, 0, ceil(${L} / 3)), 0))))`,
+        formula: `if(${tipo} == "pieno", ${L}, if(${tipo} == "mezzo", ${ed === '2024' ? `ceil(${L} / 2)` : `if(${L} < 2, 0, ceil(${L} / 2))`}, if(${tipo} == "artefice", ceil(${L} / 2), if(${tipo} == "terzo", if(${L} < 3, 0, ceil(${L} / 3)), 0))))`,
       },
       {
         key: `liv_max_inc${sfx}`, label: 'Livello massimo degli incantesimi', type: 'computed', hidden: true,
@@ -151,7 +152,7 @@ function casterFields(n) {
 
 // Sezioni da incantatore per una classe. Con il multiclasse ogni classe ha
 // caratteristica, CD, slot ed elenco propri: gli slot non sono condivisi.
-function spellcasting(n) {
+function spellcasting(n, ed = '2014') {
   const sfx = n === 1 ? '' : `_${n}`;
   const cls = n === 1
     ? '{if(@multiclasse, concat(" · ", if(@classe == "", "1ª classe", @classe)), "")}'
@@ -159,7 +160,7 @@ function spellcasting(n) {
   const mod = `mod_inc${sfx}`;
   const clsKey = n === 1 ? 'classe' : 'classe_2';
   const abil = `if(@car_inc${sfx} == "Automatica", ${autoAbility(clsKey)}, @car_inc${sfx})`;
-  const caster = casterFields(n);
+  const caster = casterFields(n, ed);
   // Una sola sezione per classe, su 9 colonne: in alto i valori da incantatore
   // (3 + 2 + 2 + 2), poi gli slot usati di ogni livello, poi l'elenco.
   return {
@@ -215,6 +216,7 @@ function spellcasting(n) {
 export const DND5E = {
   id: 'dnd5e',
   name: 'D&D 5ª edizione',
+  tagline: 'Regole del 2014', // sotto il nome, nella scelta della scheda
   levelUp: true, // voce "Sali di livello" nel menu della scheda (vedi levelup.js)
   // condizioni, indebolimento e concentrazione in cima alla scheda (vedi status.js)
   status: { hp: 'pf', save: 'ts_cos' },
@@ -247,7 +249,7 @@ export const DND5E = {
         { key: 'classe_2', label: 'Seconda classe', type: 'text', suggestions: DND_CLASSES, placeholder: 'Scegli o scrivi (homebrew)', showIf: '@multiclasse' },
         { key: 'livello_2', label: 'Livello seconda classe', type: 'number', default: 1, showIf: '@multiclasse' },
         // Si attiva dal menu ⋯ della scheda, non è mostrata nella griglia.
-        { key: 'multiclasse', label: 'Multiclasse', type: 'checkbox', menu: true, menuOff: 'Aggiungi seconda classe (multiclasse)', menuOn: 'Rimuovi seconda classe' },
+        { key: 'multiclasse', label: 'Multiclasse', type: 'checkbox', menu: true, settingLabel: 'Seconda classe (multiclasse)', settingText: 'Aggiunge classe, dadi vita, incantesimi e privilegi di una seconda classe.' },
         { key: 'specie', label: 'Razza', type: 'text' },
         { key: 'background', label: 'Background', type: 'text' },
         { key: 'allineamento', label: 'Allineamento', type: 'select', options: ['', 'Legale buono', 'Neutrale buono', 'Caotico buono', 'Legale neutrale', 'Neutrale', 'Caotico neutrale', 'Legale malvagio', 'Neutrale malvagio', 'Caotico malvagio'] },
@@ -310,6 +312,16 @@ export const DND5E = {
           { key: 'note', label: 'Note', type: 'text', width: 3 },
         ],
       }],
+    },
+    {
+      // lingue parlate e competenze che non hanno un posto nella scheda (armature, armi, strumenti)
+      id: 'competenze', title: 'Lingue e competenze', tab: 'Privilegi', columns: 2,
+      fields: [
+        { key: 'lingue', label: 'Lingue', type: 'richtext', rows: 2, placeholder: 'es. Comune, Elfico' },
+        { key: 'comp_armature', label: 'Armature', type: 'richtext', rows: 2, placeholder: 'es. Leggere, medie, scudi' },
+        { key: 'comp_armi', label: 'Armi', type: 'richtext', rows: 2, placeholder: 'es. Semplici, da guerra' },
+        { key: 'comp_strumenti', label: 'Strumenti', type: 'richtext', rows: 2, placeholder: 'es. Arnesi da scasso, liuto' },
+      ].map((f) => ({ ...f, span: 1 })),
     },
     featureSection('privilegi_razza', 'Privilegi di razza{if(@specie == "", "", concat(" · ", @specie))}', 'Privilegi'),
     featureSection('privilegi_background', 'Privilegi di background{if(@background == "", "", concat(" · ", @background))}', 'Privilegi'),
@@ -449,6 +461,7 @@ const weaponRoll = CPR_WEAPON_SKILLS.reduceRight((rest, [l, k]) => `if(@row.abil
 export const CYBERPUNK_RED = {
   id: 'cyberpunk-red',
   name: 'Cyberpunk RED',
+  tagline: 'Edgerunner a Night City',
   description: 'Statistiche, abilità, punti ferita, umanità, armi, armatura, cyberware e lifepath.',
   builtin: true,
   version: 1,
@@ -613,4 +626,34 @@ export const CYBERPUNK_RED = {
   ],
 };
 
-export const BUILTIN_SYSTEMS = [DND5E, CYBERPUNK_RED];
+// ---- D&D 5.5 (regole 2024) -------------------------------------------------
+// Stessa scheda della 5e (stessi campi: un personaggio si legge allo stesso modo), con le
+// differenze delle regole 2024:
+//  - Specie al posto di Razza, Ispirazione eroica;
+//  - Paladino e Ranger hanno gli slot incantesimo già dal 1° livello;
+//  - indebolimento: −2 ai tiri di d20 e −1,5 m di velocità per livello (vedi status.js);
+//  - concentrazione: la CD del tiro salvezza arriva al massimo a 30;
+//  - maestria delle armi negli attacchi.
+export const DND2024 = (() => {
+  const s = structuredClone(DND5E);
+  Object.assign(s, {
+    id: 'dnd2024',
+    name: 'D&D 5.5 (2024)',
+    tagline: 'Regole del 2024',
+    description: 'La scheda di D&D con le regole del 2024: specie, maestria delle armi, nuovo indebolimento e incantatori aggiornati.',
+    status: { ...DND5E.status, exhaustion: '2024', dcMax: 30 },
+  });
+  const field = (k) => s.sections.flatMap((x) => x.fields).find((f) => f.key === k);
+  field('specie').label = 'Specie';
+  field('ispirazione').label = 'Ispirazione eroica';
+  s.sections.find((x) => x.id === 'privilegi_razza').title = 'Privilegi di specie{if(@specie == "", "", concat(" · ", @specie))}';
+  s.sections.find((x) => x.id === 'privilegi_altri').title = 'Talenti (anche d\'origine) e altri privilegi';
+  // maestria: la proprietà dell'arma che il personaggio padroneggia (es. Spinta, Rallentare)
+  const atk = field('attacchi').columns;
+  atk.splice(atk.findIndex((c) => c.key === 'danni') + 1, 0, { key: 'maestria', label: 'Maestria', type: 'text', width: 2 });
+  // incantesimi con le tabelle 2024
+  s.sections = s.sections.map((x) => (x.id === 'magia' ? spellcasting(1, '2024') : x.id === 'magia_2' ? spellcasting(2, '2024') : x));
+  return s;
+})();
+
+export const BUILTIN_SYSTEMS = [DND5E, DND2024, CYBERPUNK_RED];

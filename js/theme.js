@@ -11,20 +11,6 @@ export function applyTheme() {
 
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 
-/** Passa da chiaro a scuro e viceversa (e lo ricorda). */
-export function toggleTheme() {
-  store.setSetting('theme', document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
-  applyTheme();
-}
-
-export function themeToggle() {
-  const b = h('button', { type: 'button', class: 'btn ghost sq', title: tr('Tema chiaro/scuro'), 'aria-label': tr('Cambia tema') });
-  const draw = () => b.replaceChildren(icon(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon'));
-  b.addEventListener('click', () => { toggleTheme(); draw(); });
-  draw();
-  return b;
-}
-
 // ---- colore d'accento per personaggio ---------------------------------------
 export const ACCENTS = [
   ['Rosso', null], ['Blu', '#2f6fb5'], ['Verde', '#2f8a57'], ['Viola', '#7b4bb7'],

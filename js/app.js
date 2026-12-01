@@ -4,6 +4,8 @@ import { applyTheme, applyAccent } from './theme.js';
 import { renderHome } from './views/home.js';
 import { renderCharacter } from './views/sheet.js';
 import { t, lang } from './i18n.js';
+import { keepAwake, keepData } from './device.js';
+import { cleanUnusedFiles } from './images.js';
 
 document.documentElement.lang = lang;
 
@@ -23,6 +25,11 @@ function route() {
   document.title = t('Schede GdR');
   applyAccent(document.documentElement, null);
   window.scrollTo(0, 0);
+  keepAwake(false); // lo riaccende la scheda, se l'impostazione è attiva
+  if (store.characters().length) keepData(); // c'è qualcosa da proteggere: niente pulizie automatiche
+  // personaggi appena creati e lasciati vuoti: non si tengono
+  const opening = parts[0] === 'c' && parts[1] ? decodeURIComponent(parts[1]) : null;
+  if (store.cleanupFresh(opening)) toast(t('Personaggio vuoto non salvato'));
   if (parts[0] === 'c' && parts[1]) renderCharacter(root, decodeURIComponent(parts[1]));
   else renderHome(root);
 }
@@ -36,6 +43,13 @@ document.addEventListener('touchmove', (e) => { if (e.touches.length > 1) e.prev
 
 addEventListener('hashchange', route);
 route();
+
+// pulizia dei file non più usati, a pagina già pronta. Solo se ci sono personaggi:
+// se l'archivio dei personaggi non si fosse caricato, non si tocca niente.
+if (store.characters().length && 'indexedDB' in window) {
+  const clean = () => cleanUnusedFiles(store.characters()).catch(() => { /* si riprova al prossimo avvio */ });
+  if ('requestIdleCallback' in window) requestIdleCallback(clean, { timeout: 5000 }); else setTimeout(clean, 3000);
+}
 
 // Service worker: uso offline e installazione come app (non attivo su file://)
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {

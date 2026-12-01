@@ -35,7 +35,7 @@ export const icon = (name) => {
     up: 'M6 15l6-6 6 6',
     down: 'M6 9l6 6 6-6',
     x: 'M6 6l12 12M18 6L6 18',
-    gear: 'M12 15a3 3 0 100-6 3 3 0 000 6zM19 12l2-1-1-3-2 .2-1.3-1.3L17 5l-3-1-1 2h-2L10 4 7 5l.3 2-1.3 1.3L4 8 3 11l2 1v0l-2 1 1 3 2-.2 1.3 1.3L7 19l3 1 1-2h2l1 2 3-1-.3-2 1.3-1.3 2 .3 1-3z',
+    gear: 'M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z',
     print: 'M7 9V4h10v5M7 17H5v-6h14v6h-2M7 14h10v6H7z',
     sun: 'M12 17a5 5 0 100-10 5 5 0 000 10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4',
     moon: 'M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z',
@@ -51,6 +51,10 @@ export const icon = (name) => {
     play: 'M8 5.5v13l10.5-6.5z',
     pause: 'M9 5v14M15 5v14',
     cut: 'M6 9a3 3 0 100-6 3 3 0 000 6zM6 21a3 3 0 100-6 3 3 0 000 6zM20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12',
+    hourglass: 'M6 3h12M6 21h12M7 3c0 5 10 5 10 9s-10 4-10 9M17 3c0 5-10 5-10 9s10 4 10 9',
+    share: 'M12 15V3M8 7l4-4 4 4M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7',
+    next: 'M5 5l8 7-8 7M15 5v14',
+    awake: 'M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4M8 12a4 4 0 108 0 4 4 0 00-8 0z',
     globe: 'M12 21a9 9 0 100-18 9 9 0 000 18zM3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z',
     list: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01',
     target: 'M12 21a9 9 0 100-18 9 9 0 000 18zM12 16a4 4 0 100-8 4 4 0 000 8zM12 12h.01',
@@ -86,9 +90,10 @@ export function toast(message, kind = 'info', ms = 2600) {
 }
 
 /** Finestra modale. Restituisce una Promise con il valore scelto (o null). */
-export function modal({ title, body, actions = [{ label: 'OK', value: true, cls: 'primary' }], wide = false }) {
+// outside: toccando fuori dalla finestra si chiude come Annulla (null). cls: classe in più.
+export function modal({ title, body, actions = [{ label: 'OK', value: true, cls: 'primary' }], wide = false, outside = false, cls = '' }) {
   return new Promise((resolve) => {
-    const dlg = h('dialog', { class: `modal${wide ? ' wide' : ''}` });
+    const dlg = h('dialog', { class: `modal${wide ? ' wide' : ''}${cls ? ` ${cls}` : ''}` });
     const close = (v) => { dlg.close(); dlg.remove(); resolve(v); };
     dlg.append(
       h('form', { method: 'dialog', onsubmit: (e) => { e.preventDefault(); const def = actions.find((a) => a.cls?.includes('primary')); close(def ? (typeof def.value === 'function' ? def.value() : def.value) : true); } },
@@ -101,6 +106,13 @@ export function modal({ title, body, actions = [{ label: 'OK', value: true, cls:
             onclick: a.cls?.includes('primary') ? null : () => close(typeof a.value === 'function' ? a.value() : a.value),
           }, a.label)))));
     dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(null); });
+    if (outside) {
+      // conta solo un tocco iniziato e finito fuori (non un trascinamento partito dentro)
+      const isOut = (e) => { const r = dlg.getBoundingClientRect(); return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom; };
+      let downOut = false;
+      dlg.addEventListener('pointerdown', (e) => { downOut = isOut(e); });
+      dlg.addEventListener('click', (e) => { if (e.detail && downOut && isOut(e)) close(null); });
+    }
     document.body.append(dlg);
     dlg.showModal();
     dlg.querySelector('input, select, textarea')?.focus();
@@ -113,14 +125,6 @@ export const confirmDialog = (title, text, okLabel = t('Conferma'), danger = fal
     { label: okLabel, value: true, cls: danger ? 'primary danger' : 'primary' },
   ] });
 
-export function promptDialog(title, label, initial = '') {
-  const input = h('input', { type: 'text', value: initial, class: 'input' });
-  return modal({ title, body: h('label', { class: 'stack' }, h('span', { class: 'lbl' }, label), input), actions: [
-    { label: t('Annulla'), value: null },
-    { label: 'OK', value: () => input.value.trim() || null, cls: 'primary' },
-  ] });
-}
-
 export function download(filename, data, type = 'application/json') {
   const blob = new Blob([typeof data === 'string' ? data : JSON.stringify(data, null, 2)], { type });
   const url = URL.createObjectURL(blob);
@@ -131,32 +135,12 @@ export function download(filename, data, type = 'application/json') {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function pickFile(accept = '.json,application/json') {
+export function pickFile(accept = '.json,application/json,.txt,text/plain') { // .txt: personaggi inviati da Android
   return new Promise((resolve) => {
     const input = h('input', { type: 'file', accept, style: { display: 'none' } });
     input.addEventListener('change', () => { resolve(input.files[0] || null); input.remove(); });
     document.body.append(input);
     input.click();
-  });
-}
-
-export const readText = (file) => file.text();
-
-export function readImageResized(file, maxSize = 320) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    const url = URL.createObjectURL(file);
-    img.onload = () => {
-      const scale = Math.min(1, maxSize / Math.max(img.width, img.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(img.width * scale);
-      canvas.height = Math.round(img.height * scale);
-      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-      URL.revokeObjectURL(url);
-      resolve(canvas.toDataURL('image/jpeg', 0.85));
-    };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error(t('Immagine non valida'))); };
-    img.src = url;
   });
 }
 
@@ -189,11 +173,6 @@ export function slugify(text) {
 export function uid() {
   if (globalThis.crypto?.randomUUID) return crypto.randomUUID().slice(0, 13);
   return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
-}
-
-export function debounce(fn, ms = 200) {
-  let t;
-  return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
 }
 
 export function relativeTime(ts) {

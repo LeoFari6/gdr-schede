@@ -25,15 +25,6 @@ export const FIELD_TYPES = {
   image: { label: 'Immagine' },
 };
 
-export const COLUMN_TYPES = {
-  text: 'Testo',
-  number: 'Numero',
-  checkbox: 'Casella',
-  computed: 'Calcolato',
-  select: 'Scelta da elenco',
-  notes: 'Note (finestra a comparsa)',
-};
-
 export const allFields = (system) => (system?.sections || []).flatMap((s) => s.fields || []);
 
 export function defaultValue(f) {
@@ -410,3 +401,10 @@ export function applyRest(system, values, kind) {
   if (Object.keys(feats).length) { Object.assign(changes, feats); labels.push('usi dei privilegi'); }
   return { changes, labels };
 }
+
+// ---- personaggi appena creati (vedi store.markFresh) ------------------------------
+/** Valori di un personaggio da confrontare: senza lo stato dell'interfaccia (es. "x__aperto"). */
+export const valuesSnapshot = (values) => JSON.stringify(Object.fromEntries(Object.entries(values || {})
+  .filter(([k]) => !k.includes('__')).sort(([a], [b]) => (a < b ? -1 : 1))));
+/** Personaggio nuovo rimasto com'era alla creazione (stesso nome, stessi valori)? */
+export const isUntouched = (c) => !!c?.fresh && c.name === c.fresh.name && valuesSnapshot(c.values) === c.fresh.values;

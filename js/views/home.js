@@ -1,17 +1,13 @@
 import { h, icon, modal, toast, confirmDialog, download, pickFile, menuButton, relativeTime, slugify } from '../ui.js';
 import { store } from '../store.js';
 import { allFields, defaultValue, Engine } from '../engine.js';
-import { themeToggle, applyAccent } from '../theme.js';
+import { applyAccent } from '../theme.js';
 import { withImages, importImages } from '../images.js';
-import { t, tValues, lang, setLang, LANGS } from '../i18n.js';
+import { t, tValues } from '../i18n.js';
 import { openSpellList } from './spell-list.js';
-import { openConditionList } from '../conditions.js';
-
-// pulsante della lingua: mostra l'altra lingua disponibile
-const langButton = () => {
-  const other = lang === 'it' ? 'en' : 'it';
-  return h('button', { type: 'button', class: 'btn ghost small lang-btn', title: LANGS[other], 'aria-label': LANGS[other], onclick: () => setLang(other) }, other.toUpperCase());
-};
+import { openConditionList, loadCustomConditions } from '../conditions.js';
+import { loadSpells } from '../spells.js';
+import { openGeneralSettings, askCharacterOptions, nameTitle } from '../settings.js';
 
 // personaggi visibili nella home prima di "Mostra tutti" (la scelta vale finché resti nell'app)
 const MAX_VISIBLE = 5;
@@ -20,18 +16,19 @@ let showAll = false;
 export function renderHome(root) {
   const chars = store.characters();
   const builtins = store.systems();
-  // D&D 5e per prima e più in evidenza
-  builtins.sort((a, b) => (b.id === 'dnd5e') - (a.id === 'dnd5e'));
+  // l'ordine è quello delle schede incluse: D&D 5e, D&D 5.5, Cyberpunk RED
 
   const header = h('header', { class: 'topbar' },
     h('div', { class: 'brand' }, h('img', { class: 'brand-logo', src: 'icons/icon-192.png', alt: '' }), h('h1', {}, t('Schede GdR'))),
     h('div', { class: 'topbar-actions' },
-      langButton(),
-      themeToggle(),
-      menuButton([
-        { label: t('Importa personaggio o backup (.json)'), icon: 'upload', onClick: () => importFile(root) },
-        { label: t('Esporta backup completo'), icon: 'download', onClick: async () => { download(`schede-gdr-backup-${new Date().toISOString().slice(0, 10)}.json`, await withImages(store.exportAll())); toast(t('Backup esportato')); } },
-      ], { title: t('Altre azioni') })));
+      // impostazioni generali (lingua, tema…), elenchi di ogni scheda, importa ed esporta del backup
+      h('button', { type: 'button', class: 'btn ghost sq', title: t('Impostazioni'), 'aria-label': t('Impostazioni'), onclick: async () => {
+        await openGeneralSettings({ lists: builtins.map(listGroup).filter(Boolean), files: [
+          { ico: 'upload', label: t('Importa personaggio o backup (.json)'), fn: () => importFile(root), now: true },
+          { ico: 'download', label: t('Esporta backup completo'), fn: async () => { download(`schede-gdr-backup-${new Date().toISOString().slice(0, 10)}.json`, await withImages(store.exportAll())); toast(t('Backup esportato')); } },
+        ] });
+        rerender(root);
+      } }, icon('gear'))));
 
   // al massimo MAX_VISIBLE personaggi; gli altri compaiono con "Mostra tutti"
   const visible = showAll ? chars : chars.slice(0, MAX_VISIBLE);
@@ -46,7 +43,7 @@ export function renderHome(root) {
   root.append(header, h('main', { class: 'home' },
     h('section', { class: 'home-sec' },
       h('div', { class: 'home-sec-head' }, h('h2', {}, t('Personaggi')), h('span', { class: 'count' }, chars.length || '')),
-      chars.length ? null : h('p', { class: 'muted intro' }, t('Crea il tuo primo personaggio: scheda di D&D 5ª edizione oppure di Cyberpunk RED. Tutto resta salvato in questo browser.')),
+      chars.length ? null : h('p', { class: 'muted intro' }, t('Crea il tuo primo personaggio: scheda di D&D (5ª edizione o 5.5) oppure di Cyberpunk RED. Tutto resta salvato in questo browser.')),
       charGrid, more),
 
     h('section', { class: 'home-sec' },
@@ -60,11 +57,24 @@ export function renderHome(root) {
 function sheetMenu(s) {
   const out = [];
   if (allFields(s).some((f) => (f.columns || []).some((c) => c.lookup?.source === 'incantesimi'))) {
-    out.push({ label: t('Elenco incantesimi'), icon: 'book', onClick: openSpellList });
+    out.push({ label: t('Elenco incantesimi'), short: t('Incantesimi'), icon: 'book', onClick: () => openSpellList(s.id) });
   }
   // condizioni (anche personalizzate) da scegliere nei personaggi
-  if (s.status) out.push({ label: t('Elenco condizioni'), icon: 'list', onClick: openConditionList });
+  if (s.status) out.push({ label: t('Elenco condizioni'), short: t('Condizioni'), icon: 'list', onClick: () => openConditionList(s.id) });
   return out;
+}
+
+// Blocco di una scheda nelle impostazioni: i suoi elenchi, con quanti elementi contengono.
+function listGroup(s) {
+  const items = sheetMenu(s);
+  if (!items.length) return null;
+  const spells = loadSpells(s.id)?.length || 0;
+  const conds = s.status ? loadCustomConditions(s.id).length : 0;
+  return {
+    name: t(s.name),
+    info: [spells === 1 ? t('1 incantesimo') : t('{n} incantesimi', { n: spells }), s.status ? (conds === 1 ? t('1 condizione personalizzata') : t('{n} condizioni personalizzate', { n: conds })) : null].filter(Boolean).join(' · '),
+    items: items.map((it) => ({ ico: it.icon, label: it.short || it.label, fn: it.onClick })),
+  };
 }
 
 // Le schede incluse hanno tutte la stessa importanza, una sotto l'altra; ⋯ apre il loro menu.
@@ -136,19 +146,51 @@ function characterCard(c, root) {
 // Dalla card "Nuovo personaggio" si sceglie solo la scheda; dalle schede in basso nemmeno quella.
 async function newCharacter(preselected) {
   let sysId = preselected && store.system(preselected) ? preselected : null;
+  let name = '';
   if (!sysId) {
-    const ordered = [...store.systems()].sort((a, b) => (b.id === 'dnd5e') - (a.id === 'dnd5e'));
-    sysId = ordered.length === 1 ? ordered[0].id : await modal({
-      title: t('Nuovo personaggio'),
-      body: h('p', { class: 'muted small' }, t('Con quale scheda?')),
-      actions: [{ label: t('Annulla'), value: null }, ...ordered.map((s) => ({ label: t(s.name), value: s.id, cls: 'lvl-choice' }))],
-    });
-    if (!sysId) return;
+    const ordered = store.systems();
+    const picked = ordered.length === 1 ? { id: ordered[0].id } : await pickSystem(ordered);
+    if (!picked?.id) return;
+    sysId = picked.id;
+    name = picked.name || '';
   }
+  // D&D: prima si scelgono le opzioni facoltative (seconda classe, effetti a tempo…), col nome già scritto
+  const sys = store.system(sysId);
+  const pre = sys?.status ? await askCharacterOptions(sys, name) : { name };
+  if (!pre) return; // annullato
   store.setSetting('lastSystem', sysId);
-  const c = store.createCharacter(sysId, t('Nuovo personaggio'));
-  try { sessionStorage.setItem('gdr-schede/nuovo', c.id); } catch { /* il nome resta solo da cambiare a mano */ }
+  const c = store.createCharacter(sysId, pre.name || t('Nuovo personaggio'));
+  if (pre.options && Object.keys(pre.options).length) store.updateCharacter(c.id, { options: pre.options });
+  for (const [k, v] of Object.entries(pre.values || {})) store.setValue(c.id, k, v);
+  // nome non ancora scritto: nella scheda è già selezionato, basta scrivere.
+  // Se esci senza cambiare niente, il personaggio non viene tenuto (vedi store.markFresh).
+  if (!pre.name) {
+    store.markFresh(c.id);
+    try { sessionStorage.setItem('gdr-schede/nuovo', c.id); } catch { /* il nome resta solo da cambiare a mano */ }
+  }
   location.hash = `#/c/${c.id}`;
+}
+
+// Scelta della scheda per un nuovo personaggio: una riga per scheda, con il suo carattere
+// (lo stesso della home) e una riga di descrizione. Un tocco la sceglie.
+// Il titolo "Nuovo personaggio" si può riscrivere: diventa il nome. Restituisce { id, name } o null.
+function pickSystem(systems) {
+  let chosen = null;
+  // Invio: chiude la tastiera, la scheda si sceglie toccandola
+  const { input: nameInput, el: nameHead } = nameTitle('', (e) => e.target.blur());
+  const row = (s) => h('button', { type: 'button', class: `sys-opt${s.theme ? ` ${s.theme}` : ''}`, onclick: (e) => { chosen = s.id; e.currentTarget.closest('form').requestSubmit(); } },
+    h('span', { class: 'sys-opt-txt' }, h('strong', { class: 'sys-opt-name' }, t(s.name)), s.tagline ? h('small', {}, t(s.tagline)) : null),
+    h('span', { class: 'sys-opt-go' }, icon('plus')));
+  const open = modal({
+    body: h('div', { class: 'stack gap' },
+      nameHead,
+      h('p', { class: 'muted small' }, t('Con quale scheda?')),
+      h('div', { class: 'sys-opts' }, systems.map(row))),
+    outside: true,
+    actions: [{ label: t('Annulla'), value: null }, { label: 'ok', value: () => (chosen ? { id: chosen, name: nameInput.value.trim() } : null), cls: 'primary sys-hidden' }],
+  });
+  nameInput.blur(); // la tastiera si apre solo se tocchi il nome
+  return open;
 }
 
 async function importFile(root) {

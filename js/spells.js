@@ -104,26 +104,34 @@ export function spellsFromCSV(text) {
 }
 
 // ---- salvataggio locale ----------------------------------------------------
-let cache;
+// Un elenco per ogni scheda (D&D 5e e D&D 5.5 hanno elenchi separati). Quello della 5e
+// resta nella chiave di sempre, così gli elenchi già importati non si perdono.
+const cache = new Map();
+export const listKey = (base, sysId) => (sysId && sysId !== 'dnd5e' ? `${base}/${sysId}` : base);
 
-export function loadSpells() {
-  if (cache !== undefined) return cache;
-  try { cache = JSON.parse(globalThis.localStorage?.getItem(KEY) || 'null'); } catch { cache = null; }
-  return cache;
+export function loadSpells(sysId) {
+  const key = listKey(KEY, sysId);
+  if (cache.has(key)) return cache.get(key);
+  let v = null;
+  try { v = JSON.parse(globalThis.localStorage?.getItem(key) || 'null'); } catch { v = null; }
+  cache.set(key, v);
+  return v;
 }
 
-export function saveSpells(list) {
+export function saveSpells(list, sysId) {
+  const key = listKey(KEY, sysId);
   try {
-    globalThis.localStorage.setItem(KEY, JSON.stringify(list));
+    globalThis.localStorage.setItem(key, JSON.stringify(list));
   } catch {
     throw new Error(t('spazio di archiviazione del browser esaurito'));
   }
-  cache = list;
+  cache.set(key, list);
 }
 
-export function clearSpells() {
-  try { globalThis.localStorage?.removeItem(KEY); } catch { /* niente da fare */ }
-  cache = null;
+export function clearSpells(sysId) {
+  const key = listKey(KEY, sysId);
+  try { globalThis.localStorage?.removeItem(key); } catch { /* niente da fare */ }
+  cache.set(key, null);
 }
 
 /**

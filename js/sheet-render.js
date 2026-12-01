@@ -1,6 +1,6 @@
 // Disegna una scheda a partire da un modello e dai valori di un personaggio.
 // Usato dalla vista "scheda" e dalla stampa.
-import { h, icon, toast, pickFile, readImageResized, modal, confirmDialog, holdRepeat, menuButton } from './ui.js';
+import { h, icon, toast, pickFile, modal, confirmDialog, holdRepeat, menuButton } from './ui.js';
 import { Engine, allFields, defaultValue, weightEnabled, normalizeFeature, normalizeCounter, counterMax, RECHARGE, MAX_USES } from './engine.js';
 import { toNum, formatValue, interpolate } from './formula.js';
 import { richText, autoGrow, FORMAT_HINT, plainText, editTableDialog, tableToText, replaceTable } from './richtext.js';
@@ -1218,9 +1218,9 @@ const FIELD_RENDERERS = {
     let spellBtn = null;
     if (!ctx.print && (f.columns || []).some((c) => c.lookup?.source === 'incantesimi')) {
       const text = h('span');
-      const setText = () => { const n = loadSpells()?.length; text.textContent = n ? tr('Elenco incantesimi ({n})', { n }) : tr('Elenco incantesimi: importa o aggiungi'); };
+      const setText = () => { const n = loadSpells(ctx.system.id)?.length; text.textContent = n ? tr('Elenco incantesimi ({n})', { n }) : tr('Elenco incantesimi: importa o aggiungi'); };
       setText();
-      spellBtn = h('div', { class: 'list-tools' }, h('button', { type: 'button', class: 'btn small ghost', onclick: async () => { await openSpellList(); setText(); } }, icon('book'), text));
+      spellBtn = h('div', { class: 'list-tools' }, h('button', { type: 'button', class: 'btn small ghost', onclick: async () => { await openSpellList(ctx.system.id); setText(); } }, icon('book'), text));
     }
     wrap.append(h('div', { class: 'stack' }, f.label ? label(f) : null, spellBtn, body));
   },
@@ -1482,7 +1482,7 @@ function attachSpellLookup(input, lookup, ctx, onPick) {
   };
   const pick = (i) => { const sp = items[i]; close(); if (sp) onPick(sp); };
   const open = () => {
-    const list = loadSpells();
+    const list = loadSpells(ctx.system.id);
     if (!list?.length) return close();
     const eng = ctx.getEngine();
     const classes = (lookup.classes || []).map((k) => eng.safe(() => eng.resolve(k))).filter((r) => r.ok && r.value).map((r) => r.value);

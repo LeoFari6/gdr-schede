@@ -25,7 +25,11 @@ export function imageIdsIn(value, out = new Set()) {
   else if (Array.isArray(value)) value.forEach((v) => imageIdsIn(v, out));
   else if (value && typeof value === 'object') {
     if (typeof value.audioId === 'string' && /^[\w-]+$/.test(value.audioId)) out.add(value.audioId); // file audio delle note
-    Object.values(value).forEach((v) => imageIdsIn(v, out));
+    for (const [k, v] of Object.entries(value)) {
+      // originale del ritratto (per ritagliarlo di nuovo): "ritratto__orig": "ID"
+      if (k.endsWith('__orig') && typeof v === 'string' && /^[\w-]+$/.test(v)) out.add(v);
+      else imageIdsIn(v, out);
+    }
   }
   return out;
 }
@@ -57,7 +61,28 @@ async function run(mode, fn) {
 }
 export const putImage = (id, blob) => run('readwrite', (s) => s.put(blob, id));
 export const getImage = (id) => run('readonly', (s) => s.get(id));
-export const deleteImage = (id) => run('readwrite', (s) => s.delete(id));
+
+/** Data di creazione scritta nell'ID ("i"/"a" + data in base 36 + 5 caratteri a caso), o 0. */
+export const idTime = (id) => { const n = parseInt(String(id).slice(1, -5), 36); return Number.isFinite(n) ? n : 0; };
+
+/** File da eliminare: quelli che nessun personaggio usa, creati da più di un giorno. */
+export function unusedFiles(keys, characters, now = Date.now()) {
+  const used = new Set();
+  for (const c of characters) imageIdsIn(c.values, used);
+  return keys.filter((k) => !used.has(k) && idTime(k) < now - 24 * 60 * 60 * 1000);
+}
+
+/**
+ * Pulizia: elimina dall'archivio immagini e audio che nessun personaggio usa più
+ * (tolti da un testo, personaggio eliminato…). Tiene quelli creati nell'ultimo giorno
+ * (si possono ancora recuperare con Annulla). Restituisce quanti file ha eliminato.
+ */
+export async function cleanUnusedFiles(characters) {
+  const keys = (await run('readonly', (s) => s.getAllKeys())) || [];
+  const unused = unusedFiles(keys, characters);
+  if (unused.length) await run('readwrite', (s) => { unused.forEach((k) => s.delete(k)); });
+  return unused.length;
+}
 
 // indirizzi già pronti (per mostrare subito le immagini già caricate, anche in stampa)
 const urls = new Map();

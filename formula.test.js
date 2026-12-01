@@ -4,7 +4,7 @@ import { parse, evaluate, compile, interpolate, formatValue, FormulaError } from
 import { Engine, validateSystem, hasWeight, normalizeFeature, resetFeatureUses, counterMax, applyRest } from '../js/engine.js';
 import { BUILTIN_SYSTEMS } from '../js/systems.js';
 import { parseCSV, spellsFromCSV, searchSpells, spellsToCSV, mergeSpells } from '../js/spells.js';
-import { imageIdsIn, IMG_LINE } from '../js/images.js';
+import { imageIdsIn, IMG_LINE, unusedFiles } from '../js/images.js';
 
 const calc = (src, vars = {}) => evaluate(compile(src), { resolve: (n) => {
   if (!(n in vars)) throw new FormulaError(`Campo @${n} inesistente`);
@@ -651,4 +651,75 @@ test('condizioni: quelle del manuale e la copia delle personalizzate', async () 
   const v = { _condizioni_info: { cp_x: { name: 'Maledetto', effect: 'Svantaggio ai TS' } } };
   assert.deepEqual(conditionInfo('cp_x', v), { id: 'cp_x', name: 'Maledetto', effect: 'Svantaggio ai TS', custom: true });
   assert.equal(conditionInfo('cp_y', v), null);
+});
+
+test('effetti a tempo: durate e fine turno', async () => {
+  const { effectList, fmtRounds, passRounds } = await import('../js/effects.js');
+  assert.deepEqual(effectList({ _effetti: [{ id: 'a', name: 'Ira', rounds: 10 }, { id: 'b', name: '', rounds: 3 }, null, { id: 'c', name: 'X', rounds: 0 }] }).map((e) => e.id), ['a']);
+  assert.equal(effectList({}).length, 0);
+  assert.equal(fmtRounds(7), '7 round');
+  assert.equal(fmtRounds(13), '13 round');
+  assert.equal(fmtRounds(600), '600 round');
+  const { left, ended } = passRounds([{ id: 'a', name: 'Benedizione', rounds: 1 }, { id: 'b', name: 'Ira', rounds: 5 }], 1);
+  assert.deepEqual(ended, ['Benedizione']);
+  assert.deepEqual(left, [{ id: 'b', name: 'Ira', rounds: 4 }]);
+  assert.equal(passRounds([{ id: 'b', name: 'Ira', rounds: 10 }], 600).left.length, 0); // riposo breve
+});
+
+test('personaggio nuovo lasciato vuoto: riconosciuto come intatto', async () => {
+  const { isUntouched } = await import('../js/engine.js');
+  const fresh = { name: 'Nuovo personaggio', values: JSON.stringify({ multiclasse: true }) };
+  assert.equal(isUntouched({ name: 'Nuovo personaggio', values: { multiclasse: true }, fresh }), true);
+  assert.equal(isUntouched({ name: 'Nuovo personaggio', values: { multiclasse: true, sez__aperta: true }, fresh }), true); // stato dell'interfaccia: non conta
+  assert.equal(isUntouched({ name: 'Elara', values: { multiclasse: true }, fresh }), false); // nome cambiato
+  assert.equal(isUntouched({ name: 'Nuovo personaggio', values: { multiclasse: true, for: 15 }, fresh }), false); // una stat cambiata
+  assert.equal(isUntouched({ name: 'Nuovo personaggio', values: {} }), false); // senza segno: si tiene sempre
+});
+
+test('pulizia dei file: si eliminano solo quelli non usati e vecchi', () => {
+  const now = Date.now();
+  const id = (prefix, ms) => `${prefix}${ms.toString(36)}abcde`;
+  const day = 24 * 60 * 60 * 1000;
+  const usedImg = id('i', now - 10 * day), usedAudio = id('a', now - 10 * day);
+  const oldUnused = id('i', now - 2 * day), newUnused = id('a', now - 60 * 1000);
+  const portrait = id('i', now - 10 * day); // originale del ritratto
+  const chars = [{ values: { note: `testo\n![mappa](img:${usedImg})`, audio: [{ audioId: usedAudio, nome: 'tema' }], ritratto__orig: portrait } }];
+  assert.deepEqual(unusedFiles([usedImg, usedAudio, portrait, oldUnused, newUnused], chars, now), [oldUnused]);
+});
+
+test('D&D 5.5 (2024): stessa scheda con le differenze di regole', async () => {
+  globalThis.document ??= { addEventListener() {} };
+  const d14 = BUILTIN_SYSTEMS.find((s) => s.id === 'dnd5e');
+  const d24 = BUILTIN_SYSTEMS.find((s) => s.id === 'dnd2024');
+  assert.ok(d24 && d24.status.exhaustion === '2024');
+  // Paladino e Ranger: slot già al 1° livello nel 2024, dal 2° nel 2014
+  for (const classe of ['Paladino', 'Ranger']) {
+    assert.equal(new Engine(d14, { classe, livello: 1 }).resolve('slot_1_max'), 0, classe);
+    assert.equal(new Engine(d24, { classe, livello: 1 }).resolve('slot_1_max'), 2, classe);
+    assert.equal(new Engine(d24, { classe, livello: 5 }).resolve('slot_2_max'), 2, classe);
+  }
+  // gli altri incantatori sono uguali
+  assert.equal(new Engine(d24, { classe: 'Mago', livello: 5 }).resolve('slot_3_max'), 2);
+  // stessi campi: un personaggio 2014 si apre uguale
+  assert.equal(new Engine(d24, { des: 16, livello: 5 }).resolve('comp'), 3);
+  const { exhaustionRows, concentrationDC } = await import('../js/status.js');
+  assert.deepEqual(exhaustionRows(2, '2024'), ['−4 ai tiri di d20, velocità −3 m']);
+  assert.deepEqual(exhaustionRows(3, '2024'), ['−6 ai tiri di d20, velocità −4,5 m']);
+  assert.deepEqual(exhaustionRows(6, '2024'), ['Morte']);
+  assert.equal(exhaustionRows(2).length, 2); // 2014: gli effetti si sommano
+  assert.equal(concentrationDC(100, 30), 30);
+  assert.equal(concentrationDC(100), 50);
+});
+
+test('elenchi separati per scheda e condizioni 2024', async () => {
+  globalThis.document ??= { addEventListener() {} };
+  const { listKey } = await import('../js/spells.js');
+  assert.equal(listKey('gdr-schede/incantesimi', 'dnd5e'), 'gdr-schede/incantesimi'); // la 5e tiene la chiave di sempre
+  assert.equal(listKey('gdr-schede/incantesimi', undefined), 'gdr-schede/incantesimi');
+  assert.equal(listKey('gdr-schede/incantesimi', 'dnd2024'), 'gdr-schede/incantesimi/dnd2024');
+  const { manualConditions, CONDITIONS } = await import('../js/conditions.js');
+  const eff = (sysId, id) => manualConditions(sysId).find((c) => c[0] === id)[2];
+  assert.equal(manualConditions('dnd2024').length, CONDITIONS.length);
+  assert.notEqual(eff('dnd2024', 'incapacitato'), eff('dnd5e', 'incapacitato')); // cambiata nel 2024
+  assert.equal(eff('dnd2024', 'prono'), eff('dnd5e', 'prono')); // uguale
 });

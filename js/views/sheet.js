@@ -1,17 +1,20 @@
-import { h, icon, toast, confirmDialog, download, menuButton, slugify } from '../ui.js';
+import { h, icon, toast, modal, confirmDialog, download, menuButton, slugify } from '../ui.js';
 import { store } from '../store.js';
-import { hasWeight, weightEnabled, allFields, applyRest, Engine } from '../engine.js';
+import { allFields, applyRest, Engine } from '../engine.js';
 import { interpolate } from '../formula.js';
 import { renderSheet } from '../sheet-render.js';
-import { themeToggle, applyAccent, pickAccent } from '../theme.js';
+import { applyAccent, pickAccent } from '../theme.js';
 import { openSpellList } from './spell-list.js';
 import { withImages } from '../images.js';
 import { openImageViewer } from '../richtext.js';
-import { t, tValues, lang, setLang, LANGS } from '../i18n.js';
+import { t, tValues } from '../i18n.js';
 import { statusBar, concentrationCheck, closeConcentrationCheck } from '../status.js';
 import { openConditionList } from '../conditions.js';
 import { runLevelUp, runLevelDown } from '../levelup.js';
 import { showRestRecap, askHitDice } from '../rest.js';
+import { effectList, passRounds } from '../effects.js';
+import { keepAwake, isPhone, shareJSON } from '../device.js';
+import { generalDraft, generalRows, saveGeneral, characterRows, toggleFieldsOf, actionButton, SETTINGS_ACTIONS } from '../settings.js';
 
 // Tab aperta per ogni personaggio, per ritrovarla dopo un ridisegno.
 const lastTab = new Map();
@@ -163,7 +166,7 @@ export function renderCharacter(root, id) {
     }
   };
   const fieldsByKey = new Map(allFields(sys).map((f) => [f.key, f]));
-  const SPECIAL = { _condizioni: 'Condizioni', _indebolimento: 'Indebolimento', _concentrazione: 'Concentrazione' };
+  const SPECIAL = { _condizioni: 'Condizioni', _indebolimento: 'Indebolimento', _concentrazione: 'Concentrazione', _effetti: 'Effetti a tempo' };
   const labelOf = (key) => {
     if (SPECIAL[key]) return t(SPECIAL[key]);
     const f = fieldsByKey.get(key);
@@ -210,9 +213,29 @@ export function renderCharacter(root, id) {
       if (!name || !location.hash.startsWith(`#/c/${encodeURIComponent(c.id)}`)) return;
       const e = new Engine(sys, cur.values);
       const sv = e.safe(() => e.resolve(sys.status.save));
-      concentrationCheck({ spell: name, damage: dmg, save: sv.ok ? Number(sv.value) : null,
+      concentrationCheck({ spell: name, damage: dmg, save: sv.ok ? Number(sv.value) : null, dcMax: sys.status.dcMax,
         onFail: () => { const st = statusNow; st.apply('_concentrazione', undefined); st.update(); toast(t('Concentrazione terminata')); } });
     }, 1200);
+  };
+
+  // ---- 0 PF: privo di sensi in automatico (si può spegnere dalle impostazioni); curato torna cosciente
+  const KO = 'privo_di_sensi';
+  const watchKO = (key, before) => {
+    if (!hpField || (key !== hpField.key && key !== hpField.temp) || store.character(c.id)?.options?.noAutoKO) return;
+    const vals = store.character(c.id).values;
+    const a = hpOf(before).hp;
+    const b = hpOf(vals).hp;
+    const conds = Array.isArray(vals._condizioni) ? vals._condizioni : [];
+    if (a > 0 && b <= 0 && !conds.includes(KO)) {
+      apply('_condizioni', [...conds, KO]);
+      status?.update();
+      toast(t('Sei a 0 PF: privo di sensi'), 'error');
+    } else if (a <= 0 && b > 0 && conds.includes(KO)) {
+      const next = conds.filter((x) => x !== KO);
+      apply('_condizioni', next.length ? next : undefined);
+      status?.update();
+      toast(t('Hai recuperato PF: non sei più privo di sensi'), 'ok');
+    }
   };
 
   const sheet = renderSheet({
@@ -229,6 +252,7 @@ export function renderCharacter(root, id) {
       if (key === portraitField?.key) drawPortrait();
       if (key.startsWith('_') && status) status.update(); // es. concentrazione da un incantesimo lanciato
       watchDamage(key, before);
+      if (sys.status) watchKO(key, before);
     },
   });
 
@@ -237,6 +261,9 @@ export function renderCharacter(root, id) {
     values: () => store.character(c.id).values,
     set: (key, v) => { apply(key, v); status.update(); },
     spells: () => Object.entries(store.character(c.id).values).filter(([k, v]) => k.startsWith('incantesimi') && Array.isArray(v)).flatMap(([, v]) => v),
+    effects: () => !!store.character(c.id)?.options?.effects,
+    exhaustionMode: sys.status.exhaustion, // regole 2024: indebolimento diverso
+    sysId: sys.id, // condizioni dell'elenco di questa scheda
   }) : null;
   statusNow = { apply, update: () => status?.update() };
 
@@ -255,11 +282,68 @@ export function renderCharacter(root, id) {
     renderCharacter(root, id);
     window.scrollTo(0, y);
   };
-  const weightOn = weightEnabled(c.options);
-  const toggleWeight = () => {
-    store.updateCharacter(c.id, { options: { ...(c.options || {}), weight: !weightOn } });
-    toast(weightOn ? t('Peso e ingombro nascosti') : t('Peso e ingombro attivi'));
-    redraw();
+  // schermo sempre acceso (impostazione del dispositivo, vale per tutte le schede)
+  keepAwake(isPhone() && !!store.setting('awake'));
+
+  // ---- impostazioni: le opzioni facoltative, ognuna con il suo interruttore
+  // Le modifiche si salvano alla chiusura: con Fatto o toccando fuori dalla finestra.
+  const openSettings = async () => {
+    const cur = () => store.character(c.id);
+    const toggles = toggleFieldsOf(sys);
+    // bozza: impostazioni generali e opzioni del personaggio
+    const general = generalDraft();
+    const themeBefore = general.theme; // il tema si applica subito: serve per l'icona sole/luna in alto
+    const draft = {
+      options: { ...(cur()?.options || {}) },
+      values: Object.fromEntries(toggles.map((f) => [f.key, cur()?.values[f.key]])),
+    };
+    let after = null; // azione da fare dopo aver chiuso la finestra (esporta, stampa, duplica)
+    const body = h('div', { class: 'set-list' });
+    const later = (fn) => { after = fn; body.closest('dialog')?.dispatchEvent(new Event('cancel', { cancelable: true })); };
+    const action = (ico, label, fn) => actionButton(later, ico, label, fn);
+    const personal = characterRows(sys, {
+      get: () => draft,
+      setOpt: (k, on) => { if (on) draft.options[k] = true; else delete draft.options[k]; },
+      setValue: (k, v) => { draft.values[k] = v; },
+    });
+    body.append(
+      h('h3', { class: 'set-h' }, t('Questo dispositivo')),
+      ...generalRows(general),
+      personal.length ? h('h3', { class: 'set-h' }, t('Questo personaggio')) : '',
+      ...personal,
+      h('h3', { class: 'set-h' }, t('File e copie')),
+      h('div', { class: 'set-acts' },
+        action('download', t('Esporta (.json)'), async () => { download(`${slugify(c.name)}.json`, await withImages(store.exportCharacter(c.id))); toast(t('Scheda esportata')); }),
+        action('print', t('Stampa / PDF'), () => { buildPrint(); window.print(); }),
+        action('copy', t('Duplica'), () => { const d = store.duplicateCharacter(c.id); location.hash = `#/c/${d.id}`; })));
+    await modal({ title: t('Impostazioni'), body, outside: true, cls: 'settings', actions: SETTINGS_ACTIONS() });
+    // salva solo ciò che è cambiato
+    let changed = false;
+    if (JSON.stringify(draft.options) !== JSON.stringify(cur()?.options || {})) { store.updateCharacter(c.id, { options: draft.options }); changed = true; }
+    for (const f of toggles) {
+      if ((draft.values[f.key] || undefined) !== (cur()?.values[f.key] || undefined)) { store.setValue(c.id, f.key, draft.values[f.key] || undefined); changed = true; }
+    }
+    const themeChanged = general.theme !== themeBefore;
+    if (saveGeneral(general)) return; // lingua cambiata: la pagina si ricarica
+    if (changed || themeChanged) redraw(); // il tema: per l'icona sole/luna in alto
+    after?.(); // esporta, stampa, duplica
+  };
+
+  // ---- invia il personaggio con il pannello di condivisione del dispositivo
+  const send = async () => {
+    const base = slugify(c.name);
+    const data = await withImages(store.exportCharacter(c.id));
+    let r = await shareJSON(base, data, c.name);
+    // preparare le immagini può far scadere il tocco: il browser ne vuole uno nuovo
+    if (r === 'gesture') {
+      const ok = await modal({ title: t('Personaggio pronto'), body: h('p', {}, t('Tocca Invia per scegliere a chi mandarlo.')),
+        actions: [{ label: t('Annulla'), value: false }, { label: t('Invia'), value: true, cls: 'primary' }] });
+      if (ok) r = await shareJSON(base, data, c.name);
+    }
+    if (r === 'unsupported' || r === 'gesture') {
+      download(`${base}.json`, data);
+      toast(t('Questo browser non può inviare file: la scheda è stata scaricata, mandala tu dal file salvato.'), 'info', 5000);
+    }
   };
   // Riposi: applicano le regole del modello (es. slot del Warlock col riposo
   // breve, PF e slot col lungo) e recuperano gli usi dei privilegi.
@@ -279,21 +363,18 @@ export function renderCharacter(root, id) {
       if (exh > 0) changes._indebolimento = exh - 1 || undefined;
       if (before._concentrazione) changes._concentrazione = undefined;
     }
+    // effetti a tempo: il riposo breve fa passare un'ora (600 round), il lungo li termina tutti
+    const effs = effectList(before);
+    if (effs.length) {
+      const left = kind === 'lungo' ? [] : passRounds(effs, 600).left;
+      changes._effetti = left.length ? left : undefined;
+    }
     const keys = Object.keys(changes);
     await batch(kind === 'breve' ? t('Riposo breve') : t('Riposo lungo'), () => keys.forEach((k) => apply(k, changes[k])));
     if (keys.length) redraw();
     showRestRecap(sys, before, changes, kind);
   };
 
-  // Caselle del modello che si attivano dal menu (es. multiclasse).
-  const menuToggles = allFields(sys).filter((f) => f.menu && f.type === 'checkbox').map((f) => {
-    const on = !!(c.values[f.key] ?? f.default);
-    return {
-      label: on ? (f.menuOn ? t(f.menuOn) : t('Disattiva: {nome}', { nome: t(f.label) })) : (f.menuOff ? t(f.menuOff) : t('Attiva: {nome}', { nome: t(f.label) })),
-      icon: on ? 'x' : 'plus',
-      onClick: () => { store.setValue(c.id, f.key, !on); toast(`${t(f.label)}: ${on ? t('disattivato') : t('attivato')}`); redraw(); },
-    };
-  });
 
   const header = h('header', { class: `topbar sheet-top${sys.theme ? ` ${sys.theme}` : ''}` },
     h('a', { href: '#/', class: 'btn ghost sq', 'aria-label': t('Indietro'), title: t('Tutti i personaggi') }, icon('back')),
@@ -301,7 +382,6 @@ export function renderCharacter(root, id) {
     h('div', { class: 'topbar-actions' },
       h('button', { type: 'button', class: 'btn ghost sq undo-btn', title: t('Annulla l\'ultima modifica'), 'aria-label': t('Annulla l\'ultima modifica'), disabled: !us.stack.length, onclick: undo }, icon('undo')),
       h('button', { type: 'button', class: 'btn ghost sq', title: t('Colore della scheda'), 'aria-label': t('Colore della scheda'), onclick: chooseColor }, icon('palette')),
-      themeToggle(),
       menuButton([
         sys.levelUp ? { label: t('Sali di livello'), icon: 'up', onClick: async () => {
           const r = await batch(t('Sali di livello'), () => runLevelUp(sys, store.character(c.id).values, apply, redraw));
@@ -310,15 +390,10 @@ export function renderCharacter(root, id) {
         sys.levelUp ? { label: t('Scendi di livello'), icon: 'down', onClick: () => batch(t('Scendi di livello'), () => runLevelDown(sys, store.character(c.id).values, apply, redraw)) } : null,
         canRest ? { label: t('Riposo breve'), icon: 'sun', onClick: () => rest('breve') } : null,
         canRest ? { label: t('Riposo lungo'), icon: 'moon', onClick: () => rest('lungo') } : null,
-        usesSpellList ? { label: t('Elenco incantesimi'), icon: 'book', onClick: openSpellList } : null,
-        sys.status ? { label: t('Elenco condizioni'), icon: 'list', onClick: async () => { await openConditionList(); status?.update(); } } : null,
-        ...menuToggles,
-        hasWeight(sys) ? { label: weightOn ? t('Disattiva peso e ingombro') : t('Attiva peso e ingombro'), icon: 'weight', onClick: toggleWeight } : null,
-        // lingua dell'interfaccia: la pagina si ricarica e resta sulla scheda
-        { label: LANGS[lang === 'it' ? 'en' : 'it'], icon: 'globe', onClick: () => setLang(lang === 'it' ? 'en' : 'it') },
-        { label: t('Esporta (.json)'), icon: 'download', onClick: async () => { download(`${slugify(c.name)}.json`, await withImages(store.exportCharacter(c.id))); toast(t('Scheda esportata')); } },
-        { label: t('Stampa / PDF'), icon: 'print', onClick: () => { buildPrint(); window.print(); } },
-        { label: t('Duplica'), icon: 'copy', onClick: () => { const d = store.duplicateCharacter(c.id); location.hash = `#/c/${d.id}`; } },
+        usesSpellList ? { label: t('Elenco incantesimi'), icon: 'book', onClick: () => openSpellList(sys.id) } : null,
+        sys.status ? { label: t('Elenco condizioni'), icon: 'list', onClick: async () => { await openConditionList(sys.id); status?.update(); } } : null,
+        { label: t('Impostazioni'), icon: 'gear', onClick: openSettings },
+        { label: t('Invia personaggio'), icon: 'share', onClick: send },
         { label: t('Elimina'), icon: 'trash', danger: true, onClick: async () => {
           if (await confirmDialog(t('Eliminare il personaggio?'), t('"{nome}" verrà eliminato da questo dispositivo.', { nome: c.name }), t('Elimina'), true)) {
             store.deleteCharacter(c.id); location.hash = '#/';
