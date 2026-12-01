@@ -2,7 +2,7 @@
 // Si salvano nei valori del personaggio: _condizioni (elenco di id), _condizioni_info (copia delle
 // personalizzate attive), _indebolimento (0–6), _concentrazione (nome dell'incantesimo),
 // _effetti (effetti a tempo, solo se attivati nelle impostazioni: vedi effects.js).
-import { h, icon, modal, toast } from './ui.js';
+import { h, icon, modal, toast, uiDoc } from './ui.js';
 import { t } from './i18n.js';
 import { CONDITIONS, allConditions, conditionInfo, editCondition, openConditionList } from './conditions.js';
 import { effectList, editEffect, effectChip, passRounds } from './effects.js';
@@ -225,7 +225,7 @@ export function concentrationCheck({ spell, damage, save, onFail, dcMax }) {
       h('button', { type: 'button', class: 'btn small', onclick: () => { close(); onFail(); } }, t('Fallito')),
       h('button', { type: 'button', class: 'btn small primary', onclick: close }, t('Riuscito'))));
   alertEl = el;
-  document.body.append(el);
+  uiDoc().body.append(el); // anche nella finestra mobile della scheda
   return el;
 }
 /** Toglie l'avviso (es. cambiando pagina). */

@@ -1240,3 +1240,13 @@ input[type="checkbox"].switch:checked { background: var(--accent); }
 .np-name:focus { border-bottom-color: var(--accent); }
 .np-name:focus::placeholder { color: var(--ink-3); }
 .np-head .icon { width: 1rem; height: 1rem; flex: none; }
+
+/* finestra mobile (sempre in primo piano): vista compatta della scheda */
+body.floatwin { margin: 0; }
+.pip-root { padding: 0 .75rem 2rem; }
+.pip-head { position: sticky; top: 0; z-index: 25; display: flex; align-items: center; gap: .5rem; padding: .5rem 0 .35rem; background: var(--bg); }
+.pip-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-display); font-size: 1.1rem; font-weight: 650; }
+.pip-head.cyber .pip-name { text-transform: uppercase; letter-spacing: .06em; }
+body.floatwin .status-bar { padding-top: .15rem; }
+body.floatwin .tabs { top: 2.85rem; margin: 0 -.75rem .7rem; padding: .3rem .75rem 0; }
+body.floatwin .sec { margin-bottom: .7rem; }

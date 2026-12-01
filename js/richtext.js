@@ -5,7 +5,7 @@
 //   "![didascalia](img:ID 50%)" = immagine larga metà del testo
 //   righe "| a | b |" = tabella (con una riga "|---|---|" sotto la prima, quella è l'intestazione)
 // Il testo resta semplice (si salva così com'è); qui lo si disegna senza innerHTML.
-import { h, modal, confirmDialog } from './ui.js';
+import { h, modal, confirmDialog, uiDoc } from './ui.js';
 import { t as tr } from './i18n.js';
 import { IMG_LINE, IMG_MIN, cachedImageUrl, imageUrl } from './images.js';
 import { TABLE_LINE, SEP_LINE, splitRow, parseTable, tableToText, MAX_TABLE_ROWS, MAX_TABLE_COLS } from './tables.js';
@@ -210,10 +210,11 @@ function imageFigure(id, caption, pct, onSize) {
 
 /** Visualizzatore a schermo intero: un tocco passa da "adatta allo schermo" a "grandezza piena". */
 export function openImageViewer(src, caption) {
-  document.querySelector('.viewer')?.remove();
+  const doc = uiDoc(); // anche nella finestra mobile della scheda
+  doc.querySelector('.viewer')?.remove();
   const img = h('img', { src, alt: caption || tr('Immagine') });
   const stage = h('div', { class: 'viewer-stage' }, img);
-  const close = () => { viewer.remove(); document.removeEventListener('keydown', onKey); };
+  const close = () => { viewer.remove(); doc.removeEventListener('keydown', onKey); };
   const onKey = (e) => { if (e.key === 'Escape') close(); };
   const viewer = h('div', { class: 'viewer', role: 'dialog', 'aria-label': caption || tr('Immagine') },
     h('div', { class: 'viewer-bar' },
@@ -233,6 +234,6 @@ export function openImageViewer(src, caption) {
       stage.scrollTop = fy * img.scrollHeight - stage.clientHeight / 2;
     }
   });
-  document.addEventListener('keydown', onKey);
-  document.body.append(viewer);
+  doc.addEventListener('keydown', onKey);
+  doc.body.append(viewer);
 }

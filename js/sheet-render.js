@@ -1,6 +1,6 @@
 // Disegna una scheda a partire da un modello e dai valori di un personaggio.
 // Usato dalla vista "scheda" e dalla stampa.
-import { h, icon, toast, pickFile, modal, confirmDialog, holdRepeat, menuButton } from './ui.js';
+import { h, icon, toast, pickFile, modal, isFocused, confirmDialog, holdRepeat, menuButton } from './ui.js';
 import { Engine, allFields, defaultValue, weightEnabled, normalizeFeature, normalizeCounter, counterMax, RECHARGE, MAX_USES } from './engine.js';
 import { toNum, formatValue, interpolate } from './formula.js';
 import { richText, autoGrow, FORMAT_HINT, plainText, editTableDialog, tableToText, replaceTable } from './richtext.js';
@@ -36,6 +36,7 @@ export function renderSheet({ system, values, onChange, options = { weight: true
 
   const tabs = [];
   for (const s of system.sections || []) {
+    if (s.hide) continue; // sezione tenuta solo per le formule (es. vista compatta)
     const name = s.tab || 'Scheda'; // nome interno (resta in italiano); si traduce quando si mostra
     let tab = tabs.find((t) => t.name === name);
     if (!tab) tabs.push((tab = { name, sections: [] }));
@@ -67,6 +68,23 @@ export function renderSheet({ system, values, onChange, options = { weight: true
   root.append(...pages);
   refresh();
   return { el: root, refresh };
+}
+
+// ---- vista compatta (finestra mobile) ---------------------------------------------
+// La scheda con solo le sezioni utili durante la partita, divise in poche tab
+// (system.compact = [[tab, [id delle sezioni]], …]). Le altre sezioni restano nascoste
+// ma ci sono, perché le formule le usano.
+export function compactSystem(sys) {
+  const used = new Set();
+  const sections = [];
+  for (const [tab, ids] of sys.compact || []) {
+    for (const id of ids) {
+      const s = sys.sections.find((x) => x.id === id);
+      if (s && !used.has(id)) { sections.push({ ...s, tab }); used.add(id); }
+    }
+  }
+  for (const s of sys.sections) if (!used.has(s.id)) sections.push({ ...s, hide: true });
+  return { ...sys, sections };
 }
 
 // ---- swipe tra le tab (solo telefono) -------------------------------------------
@@ -393,7 +411,7 @@ const FIELD_RENDERERS = {
     const row = h('div', { class: 'skill-row' });
     ctx.updaters.push(() => {
       const cur = toNum(raw(f, ctx));
-      if (numeric) { if (document.activeElement !== pips) pips.value = cur || ''; } else {
+      if (numeric) { if (!isFocused(pips)) pips.value = cur || ''; } else {
         pips.replaceChildren(...Array.from({ length: levels }, (_, i) => h('span', { class: `pip${i < cur ? ' on' : ''}` })));
         pips.setAttribute('aria-label', tr('Livello competenza {n} di {tot}', { n: cur, tot: levels }));
       }
@@ -452,14 +470,14 @@ const FIELD_RENDERERS = {
       const eng = ctx.getEngine();
       const cur = eng.safe(() => eng.value(f));
       const mx = eng.safe(() => eng.max(f));
-      if (document.activeElement !== input) input.value = cur.ok ? cur.value : '';
+      if (!isFocused(input)) input.value = cur.ok ? cur.value : '';
       // i campi sono larghi quanto le cifre (anche con PF a 3–4 cifre su schermi stretti)
       const digits = Math.max(2, String(cur.ok ? cur.value : '').length, String(mx.ok ? formatValue(mx.value) : '').length);
       input.parentElement?.style.setProperty('--digits', String(digits));
       if (maxText) {
         maxText.textContent = mx.ok ? `/ ${formatValue(mx.value)}` : '/ ⚠';
         maxText.title = mx.ok ? '' : mx.error;
-      } else if (document.activeElement !== maxInput) maxInput.value = mx.ok ? mx.value : '';
+      } else if (!isFocused(maxInput)) maxInput.value = mx.ok ? mx.value : '';
       const pct = mx.ok && mx.value > 0 && cur.ok ? Math.max(0, Math.min(100, (cur.value / mx.value) * 100)) : 0;
       bar.dataset.level = pct <= 25 ? 'low' : pct <= 50 ? 'mid' : 'ok';
       if (tempKey) {
@@ -468,7 +486,7 @@ const FIELD_RENDERERS = {
         const total = bar._lock ?? (mx.ok ? Math.max(mx.value, cur.ok ? cur.value : 0) + t : 0);
         bar.firstChild.style.width = total > 0 && cur.ok ? `${Math.max(0, Math.min(100, (cur.value / total) * 100))}%` : `${pct}%`;
         bar.lastChild.style.width = total > 0 ? `${(t / total) * 100}%` : '0%';
-        if (document.activeElement !== tempInput) tempInput.value = t || '';
+        if (!isFocused(tempInput)) tempInput.value = t || '';
         temp.classList.toggle('on', t > 0);
       } else bar.firstChild.style.width = `${pct}%`;
     };
@@ -522,7 +540,7 @@ const FIELD_RENDERERS = {
         const cur = Math.max(0, Math.min(len, audio.currentTime - start));
         time.textContent = `${fmt(known ? cur : NaN)} / ${fmt(known ? len : NaN)}`;
         el.classList.toggle('audio-cut', known && cut);
-        if (known && document.activeElement !== seek) seek.value = String(Math.round((cur / len) * 1000));
+        if (known && !isFocused(seek)) seek.value = String(Math.round((cur / len) * 1000));
         if (known && !audio.paused && audio.currentTime >= end) { audio.pause(); audio.currentTime = start; }
         el.classList.toggle('playing', !audio.paused);
         playBtn.replaceChildren(icon(audio.paused ? 'play' : 'pause'));
@@ -667,7 +685,7 @@ const FIELD_RENDERERS = {
         die.hidden = canPick;
         if (pick) {
           pick.hidden = !canPick;
-          if (document.activeElement !== pick) pick.value = d.ok ? d.value : '';
+          if (!isFocused(pick)) pick.value = d.ok ? d.value : '';
           pick.classList.toggle('manual', !!(r.changed && eng.visible(r.changed)));
         }
         const n = r.name ? eng.safe(() => String(evalName(eng, r.name))) : { ok: true, value: '' };
@@ -676,9 +694,9 @@ const FIELD_RENDERERS = {
         name.title = name.textContent;
         const c = eng.safe(() => eng.value(dice));
         const mx = eng.safe(() => eng.max(dice));
-        if (document.activeElement !== cur) cur.value = c.ok ? c.value : '';
+        if (!isFocused(cur)) cur.value = c.ok ? c.value : '';
         if (maxInput) {
-          if (document.activeElement !== maxInput) maxInput.value = mx.ok ? mx.value : '';
+          if (!isFocused(maxInput)) maxInput.value = mx.ok ? mx.value : '';
           const auto = r.auto ? eng.safe(() => evalName(eng, r.auto)) : null;
           const own = toNum(ctx.values[maxField.key] ?? 0);
           maxInput.classList.toggle('manual', own > 0 && !(auto?.ok && toNum(auto.value) === own));
@@ -1435,8 +1453,10 @@ function emojiButton(get, set) {
 }
 
 function openEmojiPicker(anchor, current, onPick) {
-  document.querySelector('.emoji-pop')?.remove();
-  const close = () => { pop.remove(); document.removeEventListener('pointerdown', outside, true); document.removeEventListener('keydown', onKey); removeEventListener('scroll', close, true); };
+  // nella finestra in cui sta il pulsante (anche la finestra mobile della scheda)
+  const doc = anchor.ownerDocument, win = doc.defaultView;
+  doc.querySelector('.emoji-pop')?.remove();
+  const close = () => { pop.remove(); doc.removeEventListener('pointerdown', outside, true); doc.removeEventListener('keydown', onKey); win.removeEventListener('scroll', close, true); };
   const outside = (e) => { if (!pop.contains(e.target) && e.target !== anchor) close(); };
   const onKey = (e) => { if (e.key === 'Escape') close(); };
   const choose = (e) => { close(); onPick(e); };
@@ -1447,29 +1467,30 @@ function openEmojiPicker(anchor, current, onPick) {
     h('div', { class: 'emoji-grid' }, EMOJI.map((e) => h('button', { type: 'button', class: `emoji-opt${e === current ? ' on' : ''}`, 'aria-label': e, onclick: () => choose(e) }, e))),
     h('div', { class: 'emoji-foot' }, own,
       current ? h('button', { type: 'button', class: 'btn small ghost', onclick: () => choose('') }, tr('Togli')) : null));
-  document.body.append(pop);
+  doc.body.append(pop);
   const r = anchor.getBoundingClientRect();
-  const vh = window.visualViewport?.height || innerHeight;
-  const w = Math.min(pop.offsetWidth, innerWidth - 16);
-  pop.style.left = `${Math.max(8, Math.min(r.left, innerWidth - w - 8))}px`;
+  const vh = win.visualViewport?.height || win.innerHeight;
+  const w = Math.min(pop.offsetWidth, win.innerWidth - 16);
+  pop.style.left = `${Math.max(8, Math.min(r.left, win.innerWidth - w - 8))}px`;
   const hgt = pop.offsetHeight;
   pop.style.top = `${vh - r.bottom < hgt + 12 && r.top > hgt + 12 ? r.top - hgt - 4 : r.bottom + 4}px`;
-  setTimeout(() => { document.addEventListener('pointerdown', outside, true); document.addEventListener('keydown', onKey); addEventListener('scroll', close, true); });
+  setTimeout(() => { doc.addEventListener('pointerdown', outside, true); doc.addEventListener('keydown', onKey); win.addEventListener('scroll', close, true); });
 }
 
 // Suggerimenti dall'elenco di incantesimi importato. La tendina "galleggia"
 // sopra la pagina (la tabella scorre di lato e la taglierebbe).
 function attachSpellLookup(input, lookup, ctx, onPick) {
+  const win = () => input.ownerDocument.defaultView; // anche nella finestra mobile della scheda
   let box = null;
   let items = [];
   let active = -1;
   const place = () => {
     if (!box) return;
     const r = input.getBoundingClientRect();
-    const vh = window.visualViewport?.height || innerHeight;
-    const width = Math.min(Math.max(r.width, 280), innerWidth - 16);
+    const w = win(); const vh = w.visualViewport?.height || w.innerHeight;
+    const width = Math.min(Math.max(r.width, 280), w.innerWidth - 16);
     box.style.width = `${width}px`;
-    box.style.left = `${Math.max(8, Math.min(r.left, innerWidth - width - 8))}px`;
+    box.style.left = `${Math.max(8, Math.min(r.left, w.innerWidth - width - 8))}px`;
     const height = Math.min(box.scrollHeight, 300);
     const above = vh - r.bottom < height + 12 && r.top > height + 12;
     box.style.top = `${above ? r.top - height - 4 : r.bottom + 4}px`;
@@ -1477,8 +1498,8 @@ function attachSpellLookup(input, lookup, ctx, onPick) {
   const close = () => {
     box?.remove();
     box = null;
-    removeEventListener('scroll', place, true);
-    removeEventListener('resize', place);
+    win()?.removeEventListener('scroll', place, true);
+    win()?.removeEventListener('resize', place);
   };
   const pick = (i) => { const sp = items[i]; close(); if (sp) onPick(sp); };
   const open = () => {
@@ -1490,9 +1511,9 @@ function attachSpellLookup(input, lookup, ctx, onPick) {
     if (!items.length) return close();
     if (!box) {
       box = h('div', { class: 'suggest', role: 'listbox' });
-      document.body.append(box);
-      addEventListener('scroll', place, true);
-      addEventListener('resize', place);
+      input.ownerDocument.body.append(box);
+      win().addEventListener('scroll', place, true);
+      win().addEventListener('resize', place);
     }
     active = -1;
     box.replaceChildren(...items.map((sp, i) => h('button', {
@@ -1663,7 +1684,7 @@ function tableButton(ta, setPicking = () => {}) {
         if (t) insertBlock(ta, at, tableToText(t));
       } finally {
         setPicking(false);
-        if (document.activeElement !== ta) ta.focus();
+        if (!isFocused(ta)) ta.focus();
       }
     },
   }, h('span', { 'aria-hidden': 'true' }, '▦'), h('span', {}, tr('Tabella')));
@@ -1685,7 +1706,7 @@ function imageButton(ta, setPicking = () => {}) {
         toast(tr('Immagine non aggiunta: {err}', { err: e.message }), 'error', 5000);
       } finally {
         setPicking(false);
-        if (document.activeElement !== ta) ta.focus();
+        if (!isFocused(ta)) ta.focus();
       }
     },
   }, icon('upload'), h('span', {}, tr('Aggiungi immagine')));

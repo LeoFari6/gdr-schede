@@ -19,6 +19,8 @@ let lock = null;
 let wanted = false;
 /** Telefono o tablet (schermo touch, niente mouse): lo schermo acceso serve solo lì. */
 export const isPhone = () => typeof matchMedia !== 'undefined' && matchMedia('(hover: none) and (pointer: coarse)').matches;
+/** Finestra mobile sempre in primo piano (Chrome ed Edge da computer). */
+export const pipSupported = () => typeof window !== 'undefined' && 'documentPictureInPicture' in window && !isPhone();
 export const awakeSupported = () => typeof navigator !== 'undefined' && 'wakeLock' in navigator;
 async function acquire() {
   if (!wanted || lock || document.visibilityState !== 'visible' || !awakeSupported()) return;

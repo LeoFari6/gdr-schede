@@ -2,7 +2,7 @@ import { store } from './store.js';
 import { toast } from './ui.js';
 import { applyTheme, applyAccent } from './theme.js';
 import { renderHome } from './views/home.js';
-import { renderCharacter } from './views/sheet.js';
+import { renderCharacter, closePip } from './views/sheet.js';
 import { t, lang } from './i18n.js';
 import { keepAwake, keepData } from './device.js';
 import { cleanUnusedFiles } from './images.js';
@@ -29,6 +29,7 @@ function route() {
   if (store.characters().length) keepData(); // c'è qualcosa da proteggere: niente pulizie automatiche
   // personaggi appena creati e lasciati vuoti: non si tengono
   const opening = parts[0] === 'c' && parts[1] ? decodeURIComponent(parts[1]) : null;
+  closePip(opening); // la finestra mobile resta solo se riapri lo stesso personaggio
   if (store.cleanupFresh(opening)) toast(t('Personaggio vuoto non salvato'));
   if (parts[0] === 'c' && parts[1]) renderCharacter(root, decodeURIComponent(parts[1]));
   else renderHome(root);

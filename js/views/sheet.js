@@ -1,8 +1,8 @@
-import { h, icon, toast, modal, confirmDialog, download, menuButton, slugify } from '../ui.js';
+import { h, icon, toast, modal, confirmDialog, download, menuButton, slugify, setUiDoc, closeMenusOn } from '../ui.js';
 import { store } from '../store.js';
 import { allFields, applyRest, Engine } from '../engine.js';
 import { interpolate } from '../formula.js';
-import { renderSheet } from '../sheet-render.js';
+import { renderSheet, compactSystem } from '../sheet-render.js';
 import { applyAccent, pickAccent } from '../theme.js';
 import { openSpellList } from './spell-list.js';
 import { withImages } from '../images.js';
@@ -13,11 +13,27 @@ import { openConditionList } from '../conditions.js';
 import { runLevelUp, runLevelDown } from '../levelup.js';
 import { showRestRecap, askHitDice } from '../rest.js';
 import { effectList, passRounds } from '../effects.js';
-import { keepAwake, isPhone, shareJSON } from '../device.js';
+import { keepAwake, isPhone, shareJSON, pipSupported } from '../device.js';
 import { generalDraft, generalRows, saveGeneral, characterRows, toggleFieldsOf, actionButton, SETTINGS_ACTIONS } from '../settings.js';
 
 // Tab aperta per ogni personaggio, per ritrovarla dopo un ridisegno.
 const lastTab = new Map();
+
+// ---- finestra mobile ------------------------------------------------------------
+// Una finestrella con la vista compatta della scheda che resta sopra a tutte le altre
+// finestre (es. accanto alla mappa di Owlbear). Solo Chrome ed Edge da computer
+// (Document Picture-in-Picture). È collegata alla scheda: le modifiche valgono in entrambe.
+let pip = null; // { win, id, tab, view: { sheet, status } }
+/** Chiude la finestra mobile (se è di un altro personaggio di `keepId`, o sempre). */
+export function closePip(keepId) {
+  if (!pip || pip.id === keepId) return;
+  const w = pip.win;
+  pip = null;
+  setUiDoc(null);
+  try { w.close(); } catch { /* già chiusa */ }
+}
+// toccando la pagina, finestre e messaggi tornano a comparire qui (non nella finestra mobile)
+document.addEventListener('pointerdown', () => setUiDoc(null), true);
 
 // ---- annulla -------------------------------------------------------------------
 // Per ogni personaggio: copia dei valori (per sapere com'erano prima) e pila delle modifiche.
@@ -26,17 +42,19 @@ const MAX_UNDO = 50;
 const undoState = new Map(); // id → { shadow, stack: [{ label?, changes: [{ key, old }], at }], batch }
 let currentUndo = null; // annulla del personaggio aperto
 const drawUndo = (id) => {
-  const b = document.querySelector('.undo-btn');
-  if (b) b.disabled = !undoState.get(id)?.stack.length;
+  const off = !undoState.get(id)?.stack.length;
+  for (const d of [document, pip?.win.document]) d?.querySelectorAll('.undo-btn').forEach((b) => { b.disabled = off; });
 };
-document.addEventListener('keydown', (e) => {
+function undoKey(e) {
   if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return;
   // nei campi di testo vale l'annulla del browser
-  if (e.target.closest?.('input:not([type=checkbox]):not([type=range]), textarea, select, [contenteditable]') || document.querySelector('dialog[open]')) return;
+  const doc = e.target.ownerDocument || document;
+  if (e.target.closest?.('input:not([type=checkbox]):not([type=range]), textarea, select, [contenteditable]') || doc.querySelector('dialog[open]')) return;
   if (!currentUndo || !location.hash.startsWith('#/c/')) return;
   e.preventDefault();
   currentUndo();
-});
+}
+document.addEventListener('keydown', undoKey);
 
 // danni subiti mentre ci si concentra: si sommano per un attimo (es. − tenuto premuto)
 const damage = { total: 0, timer: 0 };
@@ -193,7 +211,10 @@ export function renderCharacter(root, id) {
     const hp = r.ok ? Number(r.value) || 0 : 0;
     return { hp, total: hp + (Number(vals[hpField.temp]) || 0) };
   };
-  const endConcentration = (msg) => { apply('_concentrazione', undefined); status?.update(); if (msg) toast(msg); };
+  // aggiorna la barra di stato (e la finestra mobile, se aperta)
+  const others = () => { if (pip?.id === c.id) { pip.view?.sheet.refresh(); pip.view?.status?.update(); } };
+  const updateStatus = () => { status?.update(); others(); };
+  const endConcentration = (msg) => { apply('_concentrazione', undefined); updateStatus(); if (msg) toast(msg); };
   const watchDamage = (key, before) => {
     if (!hpField || (key !== hpField.key && key !== hpField.temp)) return;
     const vals = store.character(c.id).values;
@@ -228,14 +249,25 @@ export function renderCharacter(root, id) {
     const conds = Array.isArray(vals._condizioni) ? vals._condizioni : [];
     if (a > 0 && b <= 0 && !conds.includes(KO)) {
       apply('_condizioni', [...conds, KO]);
-      status?.update();
+      updateStatus();
       toast(t('Sei a 0 PF: privo di sensi'), 'error');
     } else if (a <= 0 && b > 0 && conds.includes(KO)) {
       const next = conds.filter((x) => x !== KO);
       apply('_condizioni', next.length ? next : undefined);
-      status?.update();
+      updateStatus();
       toast(t('Hai recuperato PF: non sei più privo di sensi'), 'ok');
     }
+  };
+
+  // una modifica fatta nella scheda (o nella finestra mobile)
+  const handleChange = (key, v) => {
+    store.setValue(c.id, key, v);
+    const before = { ...us.shadow };
+    track(key);
+    if (key === portraitField?.key) drawPortrait();
+    if (key.startsWith('_') && status) status.update(); // es. concentrazione da un incantesimo lanciato
+    watchDamage(key, before);
+    if (sys.status) watchKO(key, before);
   };
 
   const sheet = renderSheet({
@@ -245,35 +277,69 @@ export function renderCharacter(root, id) {
     initialTab: lastTab.get(c.id),
     onTab: (name) => lastTab.set(c.id, name),
     batch,
-    onChange: (key, v) => {
-      store.setValue(c.id, key, v);
-      const before = { ...us.shadow };
-      track(key);
-      if (key === portraitField?.key) drawPortrait();
-      if (key.startsWith('_') && status) status.update(); // es. concentrazione da un incantesimo lanciato
-      watchDamage(key, before);
-      if (sys.status) watchKO(key, before);
-    },
+    onChange: (key, v) => { handleChange(key, v); others(); },
   });
 
   // condizioni e concentrazione in cima alla scheda
-  const status = sys.status ? statusBar({
+  const statusConfig = () => ({
     values: () => store.character(c.id).values,
-    set: (key, v) => { apply(key, v); status.update(); },
     spells: () => Object.entries(store.character(c.id).values).filter(([k, v]) => k.startsWith('incantesimi') && Array.isArray(v)).flatMap(([, v]) => v),
     effects: () => !!store.character(c.id)?.options?.effects,
     exhaustionMode: sys.status.exhaustion, // regole 2024: indebolimento diverso
     sysId: sys.id, // condizioni dell'elenco di questa scheda
-  }) : null;
-  statusNow = { apply, update: () => status?.update() };
+    set: (key, v) => { apply(key, v); updateStatus(); },
+  });
+  const status = sys.status ? statusBar(statusConfig()) : null;
+  statusNow = { apply, update: updateStatus };
 
   applyAccent(document.documentElement, c.options?.accent);
   const chooseColor = async () => {
-    const color = await pickAccent(c.options?.accent, (col) => applyAccent(document.documentElement, col));
+    const color = await pickAccent(c.options?.accent, (col) => { applyAccent(document.documentElement, col); if (pip?.id === c.id) applyAccent(pip.win.document.documentElement, col); });
     if (color === undefined) return;
     const options = { ...(c.options || {}) };
     if (color) options.accent = color; else delete options.accent;
     store.updateCharacter(c.id, { options });
+  };
+
+  // ---- finestra mobile: vista compatta collegata a questa scheda
+  const mountPip = (win) => {
+    const doc = win.document;
+    const cur = store.character(c.id) || c;
+    doc.title = `${cur.name} · ${t('Schede GdR')}`;
+    doc.documentElement.dataset.theme = document.documentElement.dataset.theme;
+    doc.documentElement.lang = document.documentElement.lang;
+    applyAccent(doc.documentElement, cur.options?.accent);
+    const compact = renderSheet({
+      system: compactSystem(sys),
+      values: c.values,
+      options: c.options || {},
+      initialTab: pip.tab,
+      onTab: (name) => { if (pip) pip.tab = name; },
+      batch,
+      onChange: (key, v) => { handleChange(key, v); sheet.refresh(); status?.update(); pip?.view?.status?.update(); },
+    });
+    const pipStatus = sys.status ? statusBar(statusConfig()) : null;
+    const head = h('header', { class: `pip-head${sys.theme ? ` ${sys.theme}` : ''}` },
+      h('strong', { class: 'pip-name' }, cur.name),
+      h('button', { type: 'button', class: 'btn ghost sq undo-btn', title: t('Annulla l\'ultima modifica'), 'aria-label': t('Annulla l\'ultima modifica'), disabled: !us.stack.length, onclick: undo }, icon('undo')));
+    doc.body.replaceChildren(h('div', { class: 'pip-root' }, head, pipStatus?.el, compact.el));
+    pip.view = { sheet: compact, status: pipStatus };
+  };
+  const openPip = async () => {
+    if (pip && !pip.win.closed) { const same = pip.id === c.id; closePip(); if (same) return; } // stesso pulsante: chiude
+    let win;
+    try {
+      win = await window.documentPictureInPicture.requestWindow({ width: 420, height: 720 });
+    } catch (e) { toast(t('Finestra mobile non disponibile: {err}', { err: e.message }), 'error', 5000); return; }
+    const doc = win.document;
+    for (const l of document.querySelectorAll('link[rel="stylesheet"]')) doc.head.append(h('link', { rel: 'stylesheet', href: l.href }));
+    doc.body.classList.add('floatwin');
+    closeMenusOn(doc);
+    doc.addEventListener('pointerdown', () => setUiDoc(doc), true); // finestre e messaggi si aprono lì
+    doc.addEventListener('keydown', undoKey);
+    win.addEventListener('pagehide', () => { if (pip?.win === win) { pip = null; setUiDoc(null); } });
+    pip = { win, id: c.id, tab: 'Partita', view: null };
+    mountPip(win);
   };
 
   const redraw = () => {
@@ -381,6 +447,7 @@ export function renderCharacter(root, id) {
     h('div', { class: 'title-wrap' }, portrait, nameInput, h('span', { class: 'chip' }, t(sys.name))),
     h('div', { class: 'topbar-actions' },
       h('button', { type: 'button', class: 'btn ghost sq undo-btn', title: t('Annulla l\'ultima modifica'), 'aria-label': t('Annulla l\'ultima modifica'), disabled: !us.stack.length, onclick: undo }, icon('undo')),
+      pipSupported() ? h('button', { type: 'button', class: 'btn ghost sq pip-btn', title: t('Finestra mobile: la scheda resta sopra le altre finestre'), 'aria-label': t('Finestra mobile'), onclick: openPip }, icon('pip')) : null,
       h('button', { type: 'button', class: 'btn ghost sq', title: t('Colore della scheda'), 'aria-label': t('Colore della scheda'), onclick: chooseColor }, icon('palette')),
       menuButton([
         sys.levelUp ? { label: t('Sali di livello'), icon: 'up', onClick: async () => {
@@ -391,7 +458,7 @@ export function renderCharacter(root, id) {
         canRest ? { label: t('Riposo breve'), icon: 'sun', onClick: () => rest('breve') } : null,
         canRest ? { label: t('Riposo lungo'), icon: 'moon', onClick: () => rest('lungo') } : null,
         usesSpellList ? { label: t('Elenco incantesimi'), icon: 'book', onClick: () => openSpellList(sys.id) } : null,
-        sys.status ? { label: t('Elenco condizioni'), icon: 'list', onClick: async () => { await openConditionList(sys.id); status?.update(); } } : null,
+        sys.status ? { label: t('Elenco condizioni'), icon: 'list', onClick: async () => { await openConditionList(sys.id); updateStatus(); } } : null,
         { label: t('Impostazioni'), icon: 'gear', onClick: openSettings },
         { label: t('Invia personaggio'), icon: 'share', onClick: send },
         { label: t('Elimina'), icon: 'trash', danger: true, onClick: async () => {
@@ -402,6 +469,8 @@ export function renderCharacter(root, id) {
       ], { title: t('Altre azioni') })));
 
   root.append(header, h('main', { class: 'sheet-main' }, status?.el, sheet.el));
+  // finestra mobile già aperta per questo personaggio: si ridisegna con la scheda
+  if (pip?.id === c.id && !pip.win.closed) mountPip(pip.win);
   requestAnimationFrame(fitName);
   // personaggio appena creato: il nome è già selezionato, basta scrivere
   let fresh = false;

@@ -236,6 +236,13 @@ export const DND5E = {
     ],
   },
   description: 'Caratteristiche, competenze, tiri salvezza, attacchi, incantesimi con slot (anche multiclasse), privilegi e inventario.',
+  // vista compatta della finestra mobile: [tab, sezioni]
+  compact: [
+    ['Partita', ['combattimento', 'pf', 'attacchi']],
+    ['Abilità', ['salvezza', 'abilita']],
+    ['Incantesimi', ['magia', 'magia_2']],
+    ['Privilegi', ['competenze', 'privilegi_classe', 'privilegi_classe_2', 'privilegi_razza', 'privilegi_background', 'privilegi_altri']],
+  ],
   builtin: true,
   version: 2,
   sections: [
@@ -463,6 +470,11 @@ export const CYBERPUNK_RED = {
   name: 'Cyberpunk RED',
   tagline: 'Edgerunner a Night City',
   description: 'Statistiche, abilità, punti ferita, umanità, armi, armatura, cyberware e lifepath.',
+  compact: [
+    ['Partita', ['salute', 'combattimento', 'armi', 'ferite']],
+    ['Abilità', ['stat', ...CPR_SKILLS.map((_, i) => `ab_${i}`)]],
+    ['Equipaggiamento', ['cyberware', 'equip', 'net']],
+  ],
   builtin: true,
   version: 1,
   theme: 'cyber',

@@ -51,6 +51,7 @@ export const icon = (name) => {
     play: 'M8 5.5v13l10.5-6.5z',
     pause: 'M9 5v14M15 5v14',
     cut: 'M6 9a3 3 0 100-6 3 3 0 000 6zM6 21a3 3 0 100-6 3 3 0 000 6zM20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12',
+    pip: 'M3 5h18v14H3zM12.5 11.5h6v5h-6z',
     hourglass: 'M6 3h12M6 21h12M7 3c0 5 10 5 10 9s-10 4-10 9M17 3c0 5-10 5-10 9s10 4 10 9',
     share: 'M12 15V3M8 7l4-4 4 4M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7',
     next: 'M5 5l8 7-8 7M15 5v14',
@@ -78,11 +79,23 @@ export function btn(label, onClick, { cls = '', iconName, title, type = 'button'
     iconName ? icon(iconName) : null, label ? h('span', {}, label) : null);
 }
 
+// ---- documento attivo -------------------------------------------------------------
+// Finestre, messaggi e scelte di file si aprono nel documento che si sta usando: la pagina,
+// oppure la finestra mobile della scheda (sempre in primo piano, vedi views/sheet.js).
+let activeDoc = null;
+export const uiDoc = () => (activeDoc && activeDoc.defaultView && !activeDoc.defaultView.closed ? activeDoc : document);
+export function setUiDoc(doc) { activeDoc = doc || null; }
+/** Il campo `el` ha il cursore? (vale in qualsiasi finestra) */
+export const isFocused = (el) => el.ownerDocument.activeElement === el;
+/** Chiude i menu ⋯ aperti in un documento (da collegare a ogni finestra). */
+export const closeMenusOn = (doc) => doc.addEventListener('click', () => doc.querySelectorAll('.menu.open').forEach((m) => m.classList.remove('open')));
+
+let toastHost = null;
 export function toast(message, kind = 'info', ms = 2600) {
-  let host = document.getElementById('toasts');
-  if (!host) host = h('div', { id: 'toasts', 'aria-live': 'polite' });
+  const doc = uiDoc();
+  const host = (toastHost ||= h('div', { id: 'toasts', 'aria-live': 'polite' }));
   // se c'è una finestra aperta, i messaggi vanno sopra di lei (altrimenti restano dietro, oscurati)
-  const parent = [...document.querySelectorAll('dialog[open]')].at(-1) || document.body;
+  const parent = [...doc.querySelectorAll('dialog[open]')].at(-1) || doc.body;
   if (host.parentNode !== parent) parent.appendChild(host);
   const el = h('div', { class: `toast toast-${kind}` }, message);
   host.append(el);
@@ -113,7 +126,7 @@ export function modal({ title, body, actions = [{ label: 'OK', value: true, cls:
       dlg.addEventListener('pointerdown', (e) => { downOut = isOut(e); });
       dlg.addEventListener('click', (e) => { if (e.detail && downOut && isOut(e)) close(null); });
     }
-    document.body.append(dlg);
+    uiDoc().body.append(dlg);
     dlg.showModal();
     dlg.querySelector('input, select, textarea')?.focus();
   });
@@ -129,7 +142,7 @@ export function download(filename, data, type = 'application/json') {
   const blob = new Blob([typeof data === 'string' ? data : JSON.stringify(data, null, 2)], { type });
   const url = URL.createObjectURL(blob);
   const a = h('a', { href: url, download: filename });
-  document.body.append(a);
+  uiDoc().body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -139,7 +152,7 @@ export function pickFile(accept = '.json,application/json,.txt,text/plain') { //
   return new Promise((resolve) => {
     const input = h('input', { type: 'file', accept, style: { display: 'none' } });
     input.addEventListener('change', () => { resolve(input.files[0] || null); input.remove(); });
-    document.body.append(input);
+    uiDoc().body.append(input);
     input.click();
   });
 }
@@ -154,13 +167,13 @@ export function menuButton(items, { title = t('Altro'), iconName = 'more', label
     }, it.icon ? icon(it.icon) : null, it.label)));
   const trigger = btn(label, (e) => {
     e.stopPropagation();
-    document.querySelectorAll('.menu.open').forEach((m) => m !== wrap && m.classList.remove('open'));
+    wrap.ownerDocument.querySelectorAll('.menu.open').forEach((m) => m !== wrap && m.classList.remove('open'));
     wrap.classList.toggle('open');
   }, { iconName, title, cls: 'ghost' });
   wrap.append(trigger, list);
   return wrap;
 }
-document.addEventListener('click', () => document.querySelectorAll('.menu.open').forEach((m) => m.classList.remove('open')));
+closeMenusOn(document);
 
 export function slugify(text) {
   return String(text || '')
@@ -195,11 +208,12 @@ export function holdRepeat(button, step) {
   let timer = null;
   let started = 0;
   let fromPointer = false;
+  let doc = null;
   const stop = () => {
     clearTimeout(timer);
     timer = null;
-    document.removeEventListener('pointerup', stop);
-    document.removeEventListener('pointercancel', stop);
+    doc?.removeEventListener('pointerup', stop);
+    doc?.removeEventListener('pointercancel', stop);
   };
   const tick = () => {
     if (step() === false) return stop();
@@ -215,8 +229,9 @@ export function holdRepeat(button, step) {
     if (step() === false) return;
     timer = setTimeout(tick, 380);
     // il pulsante può essere ridisegnato mentre lo tieni premuto: ascolta il rilascio ovunque
-    document.addEventListener('pointerup', stop);
-    document.addEventListener('pointercancel', stop);
+    doc = button.ownerDocument; // anche nella finestra mobile
+    doc.addEventListener('pointerup', stop);
+    doc.addEventListener('pointercancel', stop);
   });
   button.addEventListener('click', () => {
     if (fromPointer) { fromPointer = false; return; } // già gestito dal tocco

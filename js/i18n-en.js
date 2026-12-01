@@ -2,6 +2,10 @@
 // Chiave = testo italiano usato nel codice (vedi i18n.js); valore = testo inglese.
 /* eslint-disable quotes */
 export const EN = {
+  "Partita": "Game",
+  "Finestra mobile": "Floating window",
+  "Finestra mobile: la scheda resta sopra le altre finestre": "Floating window: the sheet stays on top of other windows",
+  "Finestra mobile non disponibile: {err}": "Floating window not available: {err}",
   "Tocca per scrivere il nome": "Tap to write the name",
   "1 condizione personalizzata": "1 custom condition",
   "{n} condizioni personalizzate": "{n} custom conditions",

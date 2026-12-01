@@ -723,3 +723,11 @@ test('elenchi separati per scheda e condizioni 2024', async () => {
   assert.notEqual(eff('dnd2024', 'incapacitato'), eff('dnd5e', 'incapacitato')); // cambiata nel 2024
   assert.equal(eff('dnd2024', 'prono'), eff('dnd5e', 'prono')); // uguale
 });
+
+test('vista compatta: ogni sezione indicata esiste nella scheda', () => {
+  for (const s of BUILTIN_SYSTEMS) {
+    const ids = new Set(s.sections.map((x) => x.id));
+    assert.ok(s.compact?.length, s.id);
+    for (const [, list] of s.compact) for (const id of list) assert.ok(ids.has(id), `${s.id}: ${id}`);
+  }
+});
