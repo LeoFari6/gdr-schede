@@ -19,7 +19,7 @@ export function renderHome(root) {
   // l'ordine è quello delle schede incluse: D&D 5e, D&D 5.5, Cyberpunk RED
 
   const header = h('header', { class: 'topbar' },
-    h('div', { class: 'brand' }, h('img', { class: 'brand-logo', src: 'icons/icon-192.png', alt: '' }), h('h1', {}, t('Schede GdR'))),
+    h('div', { class: 'brand' }, h('img', { class: 'brand-logo', src: 'icons/logo.png', alt: '' }), h('h1', {}, t('Schede GdR'))),
     h('div', { class: 'topbar-actions' },
       // impostazioni generali (lingua, tema…), elenchi di ogni scheda, importa ed esporta del backup
       h('button', { type: 'button', class: 'btn ghost sq', title: t('Impostazioni'), 'aria-label': t('Impostazioni'), onclick: async () => {

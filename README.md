@@ -18,8 +18,8 @@
 ## What it is
 
 An app to keep your character sheets on your phone, tablet or computer.
-You roll real dice: the app does the math for you. It's free and doesn't ask you to
-create an account. It works offline too.
+You roll real dice: the app keeps your sheet tidy and always at hand. It's free and
+doesn't ask you to create an account. It works offline too.
 
 ## What you can do
 
@@ -27,12 +27,18 @@ create an account. It works offline too.
   and notes. Values are calculated automatically, but you can always type them in yourself.
 - **At the table**: HP with temporary hit points (drag the bar or use + and −), conditions,
   concentration with a saving throw reminder, spell slots used up when you cast a spell,
-  short and long rests, and an Undo button.
+  short and long rests, optional timed effects in rounds, and an Undo button.
+- **Quick to use**: search the sheet by name, lock it to avoid accidental edits,
+  and see all your spell slots and feature uses in one place.
 - **Levels**: level up or down with a summary of what changes. Multiclassing is supported too.
 - **Game notes**: notes, session journal, images, tables and audio files.
 - **Personal lists**: your own spells and conditions, available to every character.
-- **Italian and English**, light and dark theme.
-- **Backup**: export and import characters as a file, or print them to PDF.
+- **Floating window** (computer, Chrome or Edge): a compact sheet that stays on top of
+  other windows, handy next to an online map.
+- **Make it yours**: a color and a background for each character, Italian and English,
+  light and dark theme.
+- **Backup**: export and import characters as a file (one at a time or all together),
+  send them to another device, or print them to PDF.
 
 After the first visit it works offline. Updates arrive automatically the next time
 you open it with an internet connection.
@@ -41,7 +47,8 @@ you open it with an internet connection.
 
 Characters, images and audio stay **only on your device**, saved in the browser:
 they are never sent anywhere. To move them to another device or keep a copy,
-use **Export** from the ⋯ menu, then **Import** on the other device.
+use **Export** (or the full backup in the home settings), then **Import** on the
+other device.
 
 ## Legal
 
