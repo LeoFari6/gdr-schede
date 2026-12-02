@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="icons/icon-192.png" width="96" alt="">
+  <img src="icons/logo.png" width="96" alt="">
 </p>
 
 <h1 align="center">Schede GdR</h1>
