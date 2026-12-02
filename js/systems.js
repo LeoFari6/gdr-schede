@@ -238,7 +238,7 @@ export const DND5E = {
   description: 'Caratteristiche, competenze, tiri salvezza, attacchi, incantesimi con slot (anche multiclasse), privilegi e inventario.',
   // vista compatta della finestra mobile: [tab, sezioni]
   compact: [
-    ['Partita', ['combattimento', 'pf', 'attacchi']],
+    ['Partita', ['combattimento', 'pf', 'attacchi', 'risorse']],
     ['Abilità', ['caratteristiche', 'salvezza', 'abilita']],
     ['Equipaggiamento', ['equip', 'monete']],
     ['Incantesimi', ['magia', 'magia_2']],
@@ -322,6 +322,12 @@ export const DND5E = {
           { key: 'note', label: 'Note', type: 'text', width: 3 },
         ],
       }],
+    },
+    {
+      // tutto ciò che si consuma in un colpo d'occhio: slot e usi dei privilegi (si segna anche qui);
+      // ultima della tab Principale, si può togliere dalle impostazioni della scheda
+      id: 'risorse', title: 'Risorse', tab: 'Principale', columns: 1,
+      fields: [{ key: 'riepilogo_risorse', label: '', type: 'resources' }],
     },
     {
       // lingue parlate e competenze che non hanno un posto nella scheda (armature, armi, strumenti)
@@ -473,6 +479,9 @@ export const CYBERPUNK_RED = {
   name: 'Cyberpunk RED',
   tagline: 'Edgerunner a Night City',
   description: 'Statistiche, abilità, punti ferita, umanità, armi, armatura, cyberware e lifepath.',
+  // barra di partita: stato di salute, ferite critiche, condizioni personalizzate ed effetti a tempo
+  // (niente concentrazione, indebolimento e privo di sensi, che sono di D&D)
+  status: { hp: 'pf', health: 'condizione', injuries: { key: 'ferite', name: 'ferita', effect: 'effetto' }, noConcentration: true, noExhaustion: true, noKO: true },
   compact: [
     ['Partita', ['salute', 'combattimento', 'armi', 'ferite']],
     ['Abilità', ['stat', ...CPR_SKILLS.map((_, i) => `ab_${i}`)]],

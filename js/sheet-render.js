@@ -10,6 +10,7 @@ import { cropImage } from './cropper.js';
 import { trimAudio, trimRange, fmtTime } from './audio-trim.js';
 import { needsConcentration } from './status.js';
 import { openSpellList } from './views/spell-list.js';
+import { reveal } from './search.js';
 import { t as tr, tValues, toStored, locale } from './i18n.js';
 
 // options.weight: mostra campi e colonne marcati "weight" (peso/ingombro).
@@ -32,7 +33,7 @@ export function renderSheet({ system, values, onChange, options = { weight: true
   // ---- costruzione dei campi --------------------------------------------
   const showWeight = weightEnabled(options);
   // batch(etichetta, fn): più modifiche che si annullano insieme (es. slot + concentrazione)
-  const ctx = { system, getEngine, set, values, updaters, showWeight, print: !!options.print, batch: batch || ((_, fn) => fn()) };
+  const ctx = { system, getEngine, set, values, updaters, showWeight, options, print: !!options.print, batch: batch || ((_, fn) => fn()) };
 
   const tabs = [];
   for (const s of system.sections || []) {
@@ -68,6 +69,29 @@ export function renderSheet({ system, values, onChange, options = { weight: true
   root.append(...pages);
   refresh();
   return { el: root, refresh };
+}
+
+// ---- tabelle che scorrono di lato ---------------------------------------------------
+// Il nome resta fermo a sinistra: le altre colonne, mentre gli passano sotto, vengono tagliate
+// via. Il fondo della colonna da solo non basta: alcuni browser (soprattutto su telefono)
+// disegnano il campo con il cursore sopra di lei, e con uno sfondo tematico il nome è trasparente.
+function clipUnderName(wrap) {
+  const cells = wrap.querySelectorAll('tr > :not(:first-child)');
+  const on = wrap.scrollLeft > 0;
+  if (!on) { if (wrap.dataset.clipped) { cells.forEach((c) => { c.style.clipPath = ''; }); delete wrap.dataset.clipped; } return; }
+  wrap.dataset.clipped = '1';
+  for (const tr of wrap.querySelectorAll('tr')) {
+    const first = tr.firstElementChild;
+    if (!first) continue;
+    // dove finisce la colonna del nome, compreso lo spazio prima della colonna dopo
+    const edge = first.getBoundingClientRect().right + (parseFloat(getComputedStyle(tr).columnGap) || 0);
+    for (const c of tr.children) {
+      if (c === first) continue;
+      const r = c.getBoundingClientRect();
+      const hide = edge - r.left;
+      c.style.clipPath = hide <= 0 ? '' : hide >= r.width ? 'inset(0 0 0 100%)' : `inset(-4px -4px -4px ${hide}px)`;
+    }
+  }
 }
 
 // ---- vista compatta (finestra mobile) ---------------------------------------------
@@ -147,7 +171,7 @@ function renderSection(s, ctx) {
       grid.append(h('div', { class: 'f f-error' }, `${tr(f.label) || f.key}: ${e.message}`));
     }
   }
-  const sec = h('section', { class: 'sec' });
+  const sec = h('section', { class: 'sec', dataset: { sec: s.id } });
   const header = h('button', { type: 'button', class: 'sec-head', 'aria-expanded': 'true', onclick: () => {
     const collapsed = sec.classList.toggle('collapsed');
     header.setAttribute('aria-expanded', String(!collapsed));
@@ -263,7 +287,7 @@ function dragBar(bar, f, ctx, tempVal, tempKey) {
 // valuta una formula qualsiasi (es. il nome di una classe) con i valori della scheda
 const evalName = (eng, src) => interpolate(`{${src}}`, eng.resolver()).trim();
 
-const WIDE = new Set(['textarea', 'richtext', 'list', 'features', 'audio']);
+const WIDE = new Set(['textarea', 'richtext', 'list', 'features', 'audio', 'resources']);
 
 function renderField(f, ctx, cols, tiles = false, sid = null) {
   const span = Math.min(cols, Math.max(1, Number(f.span) || (WIDE.has(f.type) ? cols : 1)));
@@ -843,6 +867,110 @@ const FIELD_RENDERERS = {
 
   // Privilegi: voci che si aprono e chiudono, con descrizione formattata,
   // contatore degli usi, tabella di contatori e un livello di sotto-privilegi.
+  // Riepilogo di ciò che si consuma: slot incantesimo e usi/contatori dei privilegi, tutto in un
+  // riquadro (le modifiche valgono anche nelle loro tab). Non calcola niente: mostra e permette di segnare.
+  resources(f, ctx, wrap) {
+    const box = h('div', { class: 'rsc' });
+    const sys = ctx.system;
+    const sectionOf = (fld) => sys.sections.find((s) => (s.fields || []).includes(fld));
+    // slot: i campi a pallini "slot_1"… e "slot2_1"… (seconda classe), con lo stesso disegno della tab Incantesimi
+    const slotFields = allFields(sys).filter((x) => x.type === 'dots' && /^slot2?_\d$/.test(x.key));
+    const slotRows = slotFields.map((sf) => {
+      const row = h('div', { class: 'rsc-slot' });
+      FIELD_RENDERERS.dots(sf, ctx, row);
+      return { sf, row, sec: sectionOf(sf) };
+    });
+    const featFields = allFields(sys).filter((x) => x.type === 'features' && !x.variant);
+    const featBox = h('div', { class: 'rsc-feats' });
+    const slotBox = h('div', { class: 'rsc-slots' }, slotRows.map((r) => r.row));
+    const head = (text) => h('h4', { class: 'rsc-h' }, text);
+    const slotHead = head(tr('Slot incantesimo'));
+    const featHead = head(tr('Usi dei privilegi'));
+    box.append(slotHead, slotBox, featHead, featBox);
+    wrap.append(box);
+    // su carta è già nelle altre sezioni; e si può togliere dalle impostazioni della scheda
+    if (ctx.print || ctx.options?.noResources) { ctx.updaters.push(() => { wrap.closest('.sec')?.remove(); }); return; }
+
+    let sig = '';
+    ctx.updaters.push(() => {
+      const eng = ctx.getEngine();
+      // slot visibili: quelli sbloccati (e della seconda classe solo col multiclasse)
+      let anySlot = false;
+      const multi = !!ctx.values.multiclasse;
+      for (const { sf, row, sec } of slotRows) {
+        const vis = (!sf.showIf || eng.visible(sf.showIf)) && (!sec?.showIf || eng.visible(sec.showIf));
+        row.hidden = !vis;
+        anySlot ||= vis;
+        const lbl = row.querySelector('.lbl');
+        if (lbl && multi) {
+          const cls = tValues(String((sf.key.startsWith('slot2') ? ctx.values.classe_2 : ctx.values.classe) || ''));
+          lbl.textContent = `${tr(sf.label)}${cls ? ` · ${cls}` : ''}`;
+        }
+      }
+      slotHead.hidden = slotBox.hidden = !anySlot;
+      // usi e contatori: si ridisegna solo se cambiano
+      const entries = [];
+      for (const ff of featFields) {
+        if (ff.showIf && !eng.visible(ff.showIf)) continue;
+        const sec = sectionOf(ff);
+        if (sec?.showIf && !eng.visible(sec.showIf)) continue;
+        const items = (Array.isArray(ctx.values[ff.key]) ? ctx.values[ff.key] : []).map((x) => normalizeFeature(x));
+        items.forEach((it, i) => {
+          const walk = (x, path) => {
+            if (x.usi) entries.push({ ff, path, name: x.nome || tr('Senza nome'), max: x.usi, used: x.usati, recharge: x.ricarica });
+            x.contatori.forEach((c, k) => {
+              const mx = counterMax(eng, c);
+              if (mx.ok && mx.value > 0) entries.push({ ff, path, k, name: `${x.nome || tr('Senza nome')} · ${c.nome || tr('Contatore')}`, max: mx.value, used: Math.min(c.usati, mx.value), recharge: c.ricarica });
+            });
+          };
+          walk(it, [i]);
+          it.figli.forEach((ch, j) => walk(ch, [i, j]));
+        });
+      }
+      const next = JSON.stringify(entries.map((e) => [e.ff.key, e.path, e.k, e.name, e.max, e.used, e.recharge]));
+      if (next !== sig) {
+        sig = next;
+        const save = (e, used) => {
+          const list = (Array.isArray(ctx.values[e.ff.key]) ? ctx.values[e.ff.key] : []).map((x) => normalizeFeature(x));
+          const it = e.path.length === 2 ? list[e.path[0]]?.figli[e.path[1]] : list[e.path[0]];
+          if (!it) return;
+          if (e.k === undefined) it.usati = used; else it.contatori[e.k].usati = used;
+          ctx.set(e.ff.key, list);
+        };
+        const current = (e) => {
+          const list = Array.isArray(ctx.values[e.ff.key]) ? ctx.values[e.ff.key] : [];
+          const raw = e.path.length === 2 ? list[e.path[0]]?.figli?.[e.path[1]] : list[e.path[0]];
+          const it = raw ? normalizeFeature(raw, e.path.length - 1) : null;
+          return it ? Math.min(e.max, e.k === undefined ? it.usati : (it.contatori[e.k]?.usati ?? 0)) : 0;
+        };
+        // toccando il nome si va al privilegio nella sua tab (come con la ricerca)
+        const goTo = (e) => {
+          const root = wrap.closest('.sheet');
+          const find = () => {
+            const sec = root?.querySelector(`.sec[data-sec="${sectionOf(e.ff)?.id}"]`);
+            const parent = sec ? [...sec.querySelectorAll('.feats > .feat')][e.path[0]] : null;
+            return { parent, child: e.path.length === 2 ? parent?.querySelectorAll('.feat-child')[e.path[1]] : null };
+          };
+          let { parent, child } = find();
+          // sotto-privilegio dentro un privilegio chiuso: prima si apre il privilegio
+          if (e.path.length === 2 && !child && parent) {
+            parent.querySelector('.feat-toggle')?.click();
+            ({ parent, child } = find());
+          }
+          const el = child || parent;
+          if (el) reveal(root, { el, name: '', where: '', tab: '' });
+        };
+        featBox.replaceChildren(...entries.map((e) => h('div', { class: 'rsc-row' },
+          h('button', { type: 'button', class: 'rsc-name', title: tr('Vai al privilegio'), onclick: () => goTo(e) }, e.name),
+          usesControl({ max: e.max, used: e.used, recharge: e.recharge, label: e.name, getUsed: () => current(e), onChange: (u) => save(e, u) }))));
+      }
+      featHead.hidden = featBox.hidden = !entries.length;
+      // niente da mostrare: la sezione sparisce
+      const sec = wrap.closest('.sec');
+      if (sec) sec.hidden = !anySlot && !entries.length;
+    });
+  },
+
   features(f, ctx, wrap) {
     // variant "journal": voci semplici (titolo + testo), le nuove in cima con la data
     // variant "notebook": schede di appunti col testo modificabile sul posto
@@ -1138,9 +1266,9 @@ const FIELD_RENDERERS = {
       toast(conc ? `${what} · ${tr('concentrazione')}` : what, 'ok');
     };
 
-    const fillFromSpell = (ri, c, sp) => {
+    // valori da copiare dall'elenco incantesimi nella riga `cur`
+    const spellFill = (c, sp, cur = {}) => {
       const lk = c.lookup;
-      const cur = rows()[ri] || {};
       const fill = { [c.key]: sp.name };
       for (const [col, field] of Object.entries(lk.fill || {})) {
         const val = sp[field];
@@ -1148,6 +1276,13 @@ const FIELD_RENDERERS = {
         if ((lk.keep || []).includes(col) && String(cur[col] ?? '').trim()) continue; // non sovrascrive ciò che hai scritto
         fill[col] = val;
       }
+      // la riga sta già in un livello (es. aggiunta con "Aggiungi · livello 2"): ci resta, anche se
+      // l'incantesimo nell'elenco è di un altro livello (si può mettere dove si vuole)
+      if (groupCol && cur[groupCol.key] !== undefined && cur[groupCol.key] !== '') delete fill[groupCol.key];
+      return fill;
+    };
+    const fillFromSpell = (ri, c, sp) => {
+      const fill = spellFill(c, sp, rows()[ri] || {});
       const next = structuredClone(rows());
       next[ri] = { ...next[ri], ...fill };
       commit(next);
@@ -1160,7 +1295,12 @@ const FIELD_RENDERERS = {
         ? h('th', { class: 'th-icon', title: tr(c.label), 'aria-label': tr(c.label) }, icon('note'))
         : h('th', { title: tr(c.title) || null, class: c.type === 'checkbox' ? 'th-check' : c.type === 'number' ? 'th-num' : null }, tr(c.label) || c.key))), h('th', {}, ''))));
       const tbody = h('tbody', {}, entries.map(({ row, ri }) => rowEl(row, ri)));
-      return h('div', { class: 'table-wrap' }, h('table', { class: `list${scroll ? ' list-scroll' : ''}` }, entries.length ? head : null, tbody));
+      const wrap = h('div', { class: 'table-wrap' }, h('table', { class: `list${scroll ? ' list-scroll' : ''}` }, entries.length ? head : null, tbody));
+      if (scroll) {
+        wrap.addEventListener('scroll', () => clipUnderName(wrap), { passive: true });
+        ctx.updaters.push(() => clipUnderName(wrap));
+      }
+      return wrap;
     };
     const addButton = (text, extra) => h('button', { type: 'button', class: 'btn small add-row', onclick: () => {
       commit([...structuredClone(rows()), emptyRow(extra)]);
@@ -1244,7 +1384,19 @@ const FIELD_RENDERERS = {
       const text = h('span');
       const setText = () => { const n = loadSpells(ctx.system.id)?.length; text.textContent = n ? tr('Elenco incantesimi ({n})', { n }) : tr('Elenco incantesimi: importa o aggiungi'); };
       setText();
-      spellBtn = h('div', { class: 'list-tools' }, h('button', { type: 'button', class: 'btn small ghost', onclick: async () => { await openSpellList(ctx.system.id); setText(); } }, icon('book'), text));
+      // dalla scheda l'elenco si apre per scegliere: un tocco aggiunge l'incantesimo a questa lista
+      const lookupCol = cols.find((c) => c.lookup?.source === 'incantesimi');
+      const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+      const pick = {
+        has: (sp) => rows().some((r) => same(r[lookupCol.key], sp.name)),
+        add: (sp) => {
+          const row = { ...emptyRow({}), ...spellFill(lookupCol, sp) };
+          commit([...structuredClone(rows()), row]);
+          if (groupCol && row[groupCol.key] !== undefined) setOpen(row[groupCol.key], true);
+          rebuild();
+        },
+      };
+      spellBtn = h('div', { class: 'list-tools' }, h('button', { type: 'button', class: 'btn small ghost', onclick: async () => { await openSpellList(ctx.system.id, { pick }); setText(); } }, icon('book'), text));
     }
     wrap.append(h('div', { class: 'stack' }, f.label ? label(f) : null, spellBtn, body));
   },

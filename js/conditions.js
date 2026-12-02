@@ -8,6 +8,7 @@ import { h, icon, btn, modal, toast, confirmDialog } from './ui.js';
 import { autoGrow } from './richtext.js';
 import { t } from './i18n.js';
 import { listKey } from './spells.js';
+import { libraryFrame, libraryRow, normText } from './library.js';
 import { BUILTIN_SYSTEMS } from './systems.js';
 
 const KEY = 'gdr-schede/condizioni';
@@ -44,8 +45,9 @@ const CHANGES_2024 = {
 };
 export const CONDITIONS_2024 = CONDITIONS.map(([id, name, effect]) => [id, name, CHANGES_2024[id] || effect]);
 
-/** Condizioni del manuale per la scheda `sysId` (regole 2014 o 2024). */
-export const manualConditions = (sysId) => (sysId === 'dnd2024' ? CONDITIONS_2024 : CONDITIONS);
+/** Condizioni del manuale per la scheda `sysId` (D&D: regole 2014 o 2024; le altre schede solo personalizzate). */
+const MANUAL = { dnd5e: CONDITIONS, dnd2024: CONDITIONS_2024 };
+export const manualConditions = (sysId) => (sysId ? MANUAL[sysId] || [] : CONDITIONS);
 
 /** Condizioni personalizzate della scheda `sysId`: [{ id, name, effect }]. */
 export function loadCustomConditions(sysId) {
@@ -115,27 +117,39 @@ export async function editCondition(orig = null, sysId) {
 
 /** Finestra "Elenco condizioni": quelle del manuale e le tue, che puoi aggiungere, modificare ed eliminare. */
 export async function openConditionList(sysId) {
-  const box = h('div', { class: 'cl-list' });
+  let query = '';
+  let show = 'tutte';
+  const hasManual = manualConditions(sysId).length > 0;
+  const frame = libraryFrame({
+    title: t('Elenco condizioni'), subtitle: sheetName(sysId), placeholder: t('Cerca condizione…'),
+    onQuery: (q) => { query = q; draw(); },
+    chips: hasManual ? { items: [['tutte', t('Tutte')], ['tue', t('Le tue')], ['manuale', t('Dal manuale')]], current: 'tutte', onPick: (v) => { show = v; draw(); } } : null,
+  });
   const draw = () => {
     const all = allConditions(sysId);
-    const custom = all.filter((c) => c.custom);
-    const row = (c) => h(c.custom ? 'button' : 'div', c.custom ? { type: 'button', class: 'cl-row cl-custom', onclick: async () => { if (await editCondition(c, sysId)) draw(); } } : { class: 'cl-row' },
-      h('span', { class: 'cl-txt' }, h('strong', {}, c.name), c.effect ? h('small', {}, c.effect) : h('small', { class: 'muted' }, t('Nessun effetto scritto'))),
-      c.custom ? icon('edit') : null);
-    box.replaceChildren(
-      h('h3', { class: 'cl-h' }, t('Le tue condizioni'), h('small', {}, String(custom.length))),
-      ...(custom.length ? custom.map(row) : [h('p', { class: 'cl-empty' }, t('Ancora nessuna: aggiungi quelle della tua campagna (es. Maledetto, Benedetto, Sanguinante).'))]),
-      h('h3', { class: 'cl-h' }, t('Dal manuale'), h('small', {}, String(all.length - custom.length))),
-      ...all.filter((c) => !c.custom).map(row));
+    const match = (c) => !query || normText(c.name).includes(query) || normText(c.effect).includes(query);
+    const custom = all.filter((c) => c.custom && match(c));
+    const manual = all.filter((c) => !c.custom && match(c));
+    frame.setCount(t('{n} condizioni', { n: custom.length + manual.length }));
+    const row = (c) => libraryRow({
+      badge: icon(c.custom ? 'edit' : 'list'), badgeCls: c.custom ? 'mine' : '',
+      name: c.name, q: query, sub: c.effect || t('Nessun effetto scritto'), clamp: true,
+      onClick: c.custom ? async () => { if (await editCondition(c, sysId)) draw(); } : null,
+    });
+    const group = (label, n) => h('div', { class: 'lib-group' }, h('span', {}, label), h('small', {}, String(n)));
+    const rows = [];
+    if (show !== 'manuale') {
+      if (hasManual || custom.length) rows.push(group(t('Le tue condizioni'), custom.length));
+      if (custom.length) rows.push(...custom.map(row));
+      else if (!query) rows.push(h('div', { class: 'lib-empty small' }, h('p', {}, t('Ancora nessuna: aggiungi quelle della tua campagna (es. Maledetto, Benedetto, Sanguinante).'))));
+    }
+    if (show !== 'tue' && manual.length) rows.push(group(t('Dal manuale'), manual.length), ...manual.map(row));
+    if (!rows.length || (query && !custom.length && !manual.length)) rows.splice(0, rows.length, h('div', { class: 'lib-empty' }, h('p', {}, t('Niente trovato per «{q}».', { q: query }))));
+    frame.list.replaceChildren(...rows);
   };
   draw();
-  await modal({
-    title: `${t('Elenco condizioni')} · ${sheetName(sysId)}`,
-    wide: true,
-    body: h('div', { class: 'stack gap' },
-      h('div', { class: 'spl-tools' }, btn(t('Nuova condizione'), async () => { if (await editCondition(null, sysId)) draw(); }, { iconName: 'plus', cls: 'small primary' })),
-      box,
-      h('p', { class: 'muted small spl-note' }, t('Le condizioni che aggiungi si possono scegliere in tutti i personaggi con la scheda {scheda}. Restano salvate su questo dispositivo.', { scheda: sheetName(sysId) }))),
-    actions: [{ label: t('Chiudi'), value: true, cls: 'primary' }],
-  });
+  frame.foot.append(
+    btn(t('Nuova condizione'), async () => { if (await editCondition(null, sysId)) draw(); }, { iconName: 'plus', cls: 'small primary' }),
+    h('p', { class: 'lib-note' }, t('Le condizioni che aggiungi si possono scegliere in tutti i personaggi con la scheda {scheda}. Restano salvate su questo dispositivo.', { scheda: sheetName(sysId) })));
+  await modal({ cls: 'lib-modal', wide: true, outside: true, body: frame.body, actions: [{ label: 'ok', value: true, cls: 'primary sys-hidden' }] });
 }

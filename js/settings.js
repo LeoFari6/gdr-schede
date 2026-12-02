@@ -6,6 +6,7 @@ import { t, lang, setLang, LANGS } from './i18n.js';
 import { allFields, hasWeight, weightEnabled } from './engine.js';
 import { applyTheme } from './theme.js';
 import { keepAwake, awakeSupported, isPhone } from './device.js';
+import { BACKGROUNDS } from './backgrounds.js';
 
 /** Riga con icona, titolo, spiegazione e interruttore. */
 export const switchRow = ({ ico, title, text, on, disabled, onChange }) => h('label', { class: `set-row${disabled ? ' off' : ''}` },
@@ -69,18 +70,57 @@ export function saveGeneral(draft) {
 // caselle del modello che si scelgono dalle impostazioni (es. seconda classe)
 export const toggleFieldsOf = (sys) => allFields(sys).filter((f) => f.menu && f.type === 'checkbox');
 
+// anteprima di uno sfondo (vuota per "Nessuno"); i tematici si vedono con i loro colori
+const bgThumb = (b) => {
+  const el = h('span', { class: `bg-thumb${b?.fixed ? ' fixed' : ''}` });
+  if (b?.file) el.style.setProperty('--bg-art', `url("${new URL(b.file, location.href).href}")`);
+  return el;
+};
+const BG_NONE = { id: null, name: 'Nessuno' };
+
+/** Finestra con tutti gli sfondi disponibili: restituisce l'id scelto, null per "Nessuno", undefined se chiusa. */
+export function pickBackground(current) {
+  let chosen;
+  const opt = (b) => h('button', {
+    type: 'button', class: 'bg-opt', 'aria-pressed': String((current || null) === b.id),
+    onclick: (e) => { chosen = b.id || 'nessuno'; e.currentTarget.closest('form').requestSubmit(); }, // un tocco sceglie e chiude
+  }, bgThumb(b), h('small', {}, t(b.name)));
+  return modal({
+    title: t('Sfondo'), wide: true, outside: true,
+    body: h('div', { class: 'bg-grid' }, [BG_NONE, ...BACKGROUNDS].map(opt)),
+    actions: [{ label: t('Annulla'), value: undefined }, { label: 'ok', value: () => chosen, cls: 'primary sys-hidden' }],
+  }).then((v) => (v === 'nessuno' ? null : v || undefined)); // null/undefined dalla finestra = chiusa senza scegliere
+}
+
+// Riga dello sfondo nelle impostazioni: mostra quello scelto, un tocco apre la finestra con tutti.
+function backgroundRow(current, onPick) {
+  let cur = current || null;
+  const preview = h('span', { class: 'bg-current' });
+  const draw = () => { const b = BACKGROUNDS.find((x) => x.id === cur) || BG_NONE; preview.replaceChildren(bgThumb(b), h('small', {}, t(b.name))); };
+  draw();
+  return h('button', { type: 'button', class: 'set-row set-bg', onclick: async () => {
+    const id = await pickBackground(cur);
+    if (id === undefined) return;
+    cur = id; onPick(id); draw();
+  } },
+    h('span', { class: 'set-ico' }, icon('image')),
+    h('span', { class: 'set-txt' }, h('strong', {}, t('Sfondo')), h('small', {}, t('Tocca per scegliere'))),
+    preview);
+}
+
 /**
  * Opzioni facoltative di un personaggio. `get()` = { options, values } attuali,
- * `setOpt(k, on)` e `setValue(k, v)` le salvano.
+ * `setOpt(k, on)` e `setValue(k, v)` le salvano. `background`: mostra anche la scelta dello sfondo
+ * (`onBackground(id)` lo mostra subito, prima ancora di chiudere le impostazioni).
  */
-export function characterRows(sys, { get, setOpt, setValue }) {
+export function characterRows(sys, { get, setOpt, setValue, background = false, onBackground }) {
   return [
     ...toggleFieldsOf(sys).map((f) => switchRow({
       ico: 'plus', title: t(f.settingLabel || f.label), text: f.settingText ? t(f.settingText) : null,
       on: !!(get().values[f.key] ?? f.default),
       onChange: (on) => setValue(f.key, on || undefined),
     })),
-    sys.status ? switchRow({
+    sys.status && !sys.status.noKO ? switchRow({
       ico: 'alert', title: t('Privo di sensi a 0 PF'),
       text: t('A 0 punti ferita la condizione si attiva da sola, e si toglie quando recuperi PF.'),
       on: !get().options.noAutoKO, onChange: (on) => setOpt('noAutoKO', !on),
@@ -90,11 +130,17 @@ export function characterRows(sys, { get, setOpt, setValue }) {
       text: t('Effetti con una durata in round (incantesimi, ira…) che scalano con "Fine turno".'),
       on: !!get().options.effects, onChange: (on) => setOpt('effects', on),
     }) : null,
+    allFields(sys).some((f) => f.type === 'resources') ? switchRow({
+      ico: 'list', title: t('Riquadro Risorse'),
+      text: t('Slot e usi dei privilegi riuniti in fondo alla tab Principale.'),
+      on: !get().options.noResources, onChange: (on) => setOpt('noResources', !on),
+    }) : null,
     hasWeight(sys) ? switchRow({
       ico: 'weight', title: t('Peso e ingombro'),
       text: t('Peso degli oggetti e capacità di carico nell\'equipaggiamento.'),
       on: weightEnabled(get().options), onChange: (on) => setOpt('weight', on),
     }) : null,
+    background ? backgroundRow(get().options.background, (id) => { const o = get().options; if (id) o.background = id; else delete o.background; onBackground?.(id); }) : null,
   ].filter(Boolean);
 }
 

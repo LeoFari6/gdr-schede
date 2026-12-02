@@ -4,6 +4,8 @@ import { allFields, applyRest, Engine } from '../engine.js';
 import { interpolate } from '../formula.js';
 import { renderSheet, compactSystem } from '../sheet-render.js';
 import { applyAccent, pickAccent } from '../theme.js';
+import { applyBackground } from '../backgrounds.js';
+import { openSheetSearch } from '../search.js';
 import { openSpellList } from './spell-list.js';
 import { withImages } from '../images.js';
 import { openImageViewer } from '../richtext.js';
@@ -28,6 +30,27 @@ let pip = null; // { win, id, tab, view: { sheet, status } }
 // Se la finestra diventa più stretta si prova a riallargarla; se il browser non lo permette,
 // il contenuto si rimpicciolisce in proporzione (resta impaginato come a PIP_MIN px).
 const PIP_MIN = { w: 340, h: 320 };
+// Gli stili della pagina copiati nella finestra mobile come testo (in un <style> creato lì):
+// non dipendono dal caricamento di un file, che nella finestra mobile può non partire.
+function copyStyles(doc) {
+  doc.head.querySelectorAll('style[data-copia], link[data-copia]').forEach((e) => e.remove());
+  for (const sheet of document.styleSheets) {
+    try {
+      const style = doc.createElement('style');
+      style.dataset.copia = '';
+      style.textContent = [...sheet.cssRules].map((r) => r.cssText).join('\n');
+      doc.head.append(style);
+    } catch {
+      // foglio non leggibile: si collega il file
+      if (!sheet.href) continue;
+      const link = doc.createElement('link');
+      link.dataset.copia = '';
+      link.rel = 'stylesheet';
+      link.href = sheet.href;
+      doc.head.append(link);
+    }
+  }
+}
 function fitPip(win) {
   const w = win.innerWidth, hgt = win.innerHeight;
   if (w < PIP_MIN.w || hgt < PIP_MIN.h) {
@@ -44,6 +67,29 @@ export function closePip(keepId) {
   setUiDoc(null);
   try { w.close(); } catch { /* già chiusa */ }
 }
+// ---- scheda bloccata ----------------------------------------------------------------
+// Si blocca davvero ogni modifica (non solo l'aspetto): un campo bloccato non prende il cursore,
+// non riceve testo e i suoi pulsanti non rispondono. Restano liberi solo gli elementi del tavolo.
+const LOCK_FREE = [
+  '.f-resource', '.f-dots', '.f-deathsaves', '.f-hitdice', '.f-resources', '.f-checkbox', // PF, slot, tiri morte, dadi vita, risorse, ispirazione
+  '.sec[data-sec="monete"]', 'td[data-label="Qtà"]', // monete e quantità degli oggetti
+  '.feat-toggle', '.uses-btn', '.cast-btn', '.note-btn', // aprire i privilegi, usi, lancio, note
+  '.sec-head', '.lgroup-head', '.tabs', '.status-bar', '.pip-bar', // navigazione e barra di partita
+].join(', ');
+const isLocked = (el) => !!el?.closest?.('.sheet') && !el.closest(LOCK_FREE);
+function guardLock(root) {
+  let hint = 0;
+  const say = () => { if (Date.now() - hint > 4000) { hint = Date.now(); toast(t('Scheda bloccata: tocca il lucchetto in alto per modificarla')); } };
+  const stop = (e) => { if (!isLocked(e.target)) return; e.preventDefault(); e.stopImmediatePropagation(); say(); };
+  for (const type of ['click', 'beforeinput', 'paste', 'drop', 'change']) root.addEventListener(type, stop, true);
+  root.addEventListener('focusin', (e) => {
+    if (!isLocked(e.target) || !e.target.matches('input, select, textarea, [contenteditable]')) return;
+    e.target.blur();
+    say();
+  }, true);
+  root.addEventListener('keydown', (e) => { if (isLocked(e.target) && e.target.matches('input, select, textarea, [contenteditable]')) { e.preventDefault(); say(); } }, true);
+}
+
 // toccando la pagina, finestre e messaggi tornano a comparire qui (non nella finestra mobile)
 document.addEventListener('pointerdown', () => setUiDoc(null), true);
 
@@ -138,9 +184,11 @@ export function renderCharacter(root, id) {
     const cs = getComputedStyle(nameInput);
     const g = (fitName.canvas ||= document.createElement('canvas')).getContext('2d');
     g.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-    const text = nameInput.value || nameInput.placeholder || ' ';
+    let text = nameInput.value || nameInput.placeholder || ' ';
+    if (cs.textTransform === 'uppercase') text = text.toUpperCase(); // es. Cyberpunk RED: maiuscolo e lettere spaziate
+    const spacing = (parseFloat(cs.letterSpacing) || 0) * text.length;
     const pad = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
-    nameInput.style.width = `${Math.ceil(g.measureText(text).width + pad + 6)}px`;
+    nameInput.style.width = `${Math.ceil(g.measureText(text).width + spacing + pad + 6)}px`;
   };
   const nameInput = h('input', {
     class: 'title-input', value: c.name, 'aria-label': t('Nome del personaggio'),
@@ -254,7 +302,7 @@ export function renderCharacter(root, id) {
   // ---- 0 PF: privo di sensi in automatico (si può spegnere dalle impostazioni); curato torna cosciente
   const KO = 'privo_di_sensi';
   const watchKO = (key, before) => {
-    if (!hpField || (key !== hpField.key && key !== hpField.temp) || store.character(c.id)?.options?.noAutoKO) return;
+    if (!hpField || sys.status.noKO || (key !== hpField.key && key !== hpField.temp) || store.character(c.id)?.options?.noAutoKO) return;
     const vals = store.character(c.id).values;
     const a = hpOf(before).hp;
     const b = hpOf(vals).hp;
@@ -277,7 +325,8 @@ export function renderCharacter(root, id) {
     const before = { ...us.shadow };
     track(key);
     if (key === portraitField?.key) drawPortrait();
-    if (key.startsWith('_') && status) status.update(); // es. concentrazione da un incantesimo lanciato
+    // es. concentrazione da un incantesimo lanciato; in Cyberpunk RED salute e ferite dipendono da PF e tabella
+    if (status && (key.startsWith('_') || sys.status.health || sys.status.injuries)) status.update();
     watchDamage(key, before);
     if (sys.status) watchKO(key, before);
   };
@@ -293,11 +342,32 @@ export function renderCharacter(root, id) {
   });
 
   // condizioni e concentrazione in cima alla scheda
+  // stato di salute e ferite (Cyberpunk RED): calcolati dai valori della scheda
+  const HEALTH_LEVEL = { 'Leggermente ferito': 'lieve', 'Gravemente ferito': 'grave', Morente: 'morente' };
+  const healthNow = () => {
+    const vals = store.character(c.id)?.values || {};
+    const e = new Engine(sys, vals);
+    const r = e.safe(() => e.resolve(sys.status.health));
+    const raw = r.ok ? String(r.value || '') : '';
+    if (!HEALTH_LEVEL[raw]) return null; // illeso: niente da mostrare
+    const f = fieldsByKey.get(sys.status.health);
+    const note = f?.sub ? tValues(interpolate(t(f.sub), e.resolver())) : '';
+    return { label: tValues(raw), level: HEALTH_LEVEL[raw], note };
+  };
+  const injuriesNow = () => {
+    const inj = sys.status.injuries;
+    const rows = store.character(c.id)?.values?.[inj.key];
+    return Array.isArray(rows) ? rows.filter((x) => String(x?.[inj.name] || '').trim()).map((x) => ({ name: x[inj.name], effect: x[inj.effect] || '' })) : [];
+  };
   const statusConfig = () => ({
     values: () => store.character(c.id).values,
     spells: () => Object.entries(store.character(c.id).values).filter(([k, v]) => k.startsWith('incantesimi') && Array.isArray(v)).flatMap(([, v]) => v),
     effects: () => !!store.character(c.id)?.options?.effects,
     exhaustionMode: sys.status.exhaustion, // regole 2024: indebolimento diverso
+    useConc: !sys.status.noConcentration,
+    useExh: !sys.status.noExhaustion,
+    health: sys.status.health ? healthNow : null,
+    injuries: sys.status.injuries ? injuriesNow : null,
     sysId: sys.id, // condizioni dell'elenco di questa scheda
     set: (key, v) => { apply(key, v); updateStatus(); },
   });
@@ -305,6 +375,7 @@ export function renderCharacter(root, id) {
   statusNow = { apply, update: updateStatus };
 
   applyAccent(document.documentElement, c.options?.accent);
+  applyBackground(document, c.options?.background);
   const chooseColor = async () => {
     const color = await pickAccent(c.options?.accent, (col) => { applyAccent(document.documentElement, col); if (pip?.id === c.id) applyAccent(pip.win.document.documentElement, col); });
     if (color === undefined) return;
@@ -321,6 +392,7 @@ export function renderCharacter(root, id) {
     doc.documentElement.dataset.theme = document.documentElement.dataset.theme;
     doc.documentElement.lang = document.documentElement.lang;
     applyAccent(doc.documentElement, cur.options?.accent);
+    applyBackground(doc, cur.options?.background);
     const compact = renderSheet({
       system: compactSystem(sys),
       values: c.values,
@@ -331,11 +403,13 @@ export function renderCharacter(root, id) {
       onChange: (key, v) => { handleChange(key, v); sheet.refresh(); status?.update(); pip?.view?.status?.update(); },
     });
     const pipStatus = sys.status ? statusBar(statusConfig()) : null;
-    // niente intestazione (più spazio): Annulla sta fisso a destra di condizioni e concentrazione
-    const bar = h('div', { class: 'pip-bar' },
-      pipStatus?.el || h('span', { class: 'pip-bar-sp' }),
-      h('button', { type: 'button', class: 'btn ghost sq undo-btn', title: t('Annulla l\'ultima modifica'), 'aria-label': t('Annulla l\'ultima modifica'), disabled: !us.stack.length, onclick: undo }, icon('undo')));
-    doc.body.replaceChildren(h('div', { class: 'pip-root' }, bar, compact.el));
+    // niente intestazione (più spazio): in alto solo condizioni e concentrazione (Annulla resta su Ctrl/Cmd+Z)
+    const bar = h('div', { class: 'pip-bar' }, pipStatus?.el || h('span', { class: 'pip-bar-sp' }));
+    const pipRoot = h('div', { class: `pip-root${locked ? ' locked' : ''}` }, bar, compact.el);
+    // Cerca: pulsante tondo fisso in basso a destra, resta lì cambiando tab e scorrendo
+    const find = h('button', { type: 'button', class: 'pip-find', title: t('Cerca nella scheda'), 'aria-label': t('Cerca nella scheda'), onclick: () => openSheetSearch(compact.el) }, icon('search'));
+    doc.body.replaceChildren(pipRoot, find);
+    if (locked) guardLock(pipRoot);
     pip.view = { sheet: compact, status: pipStatus };
     fitPip(win);
   };
@@ -346,7 +420,7 @@ export function renderCharacter(root, id) {
       win = await window.documentPictureInPicture.requestWindow({ width: 420, height: 720 });
     } catch (e) { toast(t('Finestra mobile non disponibile: {err}', { err: e.message }), 'error', 5000); return; }
     const doc = win.document;
-    for (const l of document.querySelectorAll('link[rel="stylesheet"]')) doc.head.append(h('link', { rel: 'stylesheet', href: l.href }));
+    copyStyles(doc);
     doc.body.classList.add('floatwin');
     closeMenusOn(doc);
     doc.addEventListener('pointerdown', () => setUiDoc(doc), true); // finestre e messaggi si aprono lì
@@ -386,6 +460,9 @@ export function renderCharacter(root, id) {
       get: () => draft,
       setOpt: (k, on) => { if (on) draft.options[k] = true; else delete draft.options[k]; },
       setValue: (k, v) => { draft.values[k] = v; },
+      background: true,
+      // lo sfondo si vede subito (alla chiusura le impostazioni si salvano comunque)
+      onBackground: (bg) => { applyBackground(document, bg); if (pip?.id === c.id) applyBackground(pip.win.document, bg); },
     });
     body.append(
       h('h3', { class: 'set-h' }, t('Questo dispositivo')),
@@ -396,7 +473,9 @@ export function renderCharacter(root, id) {
       h('div', { class: 'set-acts' },
         action('download', t('Esporta (.json)'), async () => { download(`${slugify(c.name)}.json`, await withImages(store.exportCharacter(c.id))); toast(t('Scheda esportata')); }),
         action('print', t('Stampa / PDF'), () => { buildPrint(); window.print(); }),
-        action('copy', t('Duplica'), () => { const d = store.duplicateCharacter(c.id); location.hash = `#/c/${d.id}`; })));
+        action('copy', t('Duplica'), () => { const d = store.duplicateCharacter(c.id); location.hash = `#/c/${d.id}`; }),
+        // D&D 5e ↔ 5.5: stessi campi, cambia solo la scheda (e con lei regole ed elenchi)
+        SWAP[sys.id] ? action('swap', t('Passa a {scheda}', { scheda: t(store.system(SWAP[sys.id])?.name) }), switchEdition) : null));
     await modal({ title: t('Impostazioni'), body, outside: true, cls: 'settings', actions: SETTINGS_ACTIONS() });
     // salva solo ciò che è cambiato
     let changed = false;
@@ -408,6 +487,32 @@ export function renderCharacter(root, id) {
     if (saveGeneral(general)) return; // lingua cambiata: la pagina si ricarica
     if (changed || themeChanged) redraw(); // il tema: per l'icona sole/luna in alto
     after?.(); // esporta, stampa, duplica
+  };
+
+  // ---- blocco: la scheda è di sola lettura, tranne ciò che si usa al tavolo
+  // (PF, dadi vita, tiri contro morte, slot, usi dei privilegi, condizioni, monete, quantità)
+  const locked = !!c.options?.locked;
+  if (locked) nameInput.readOnly = true;
+  const toggleLock = () => {
+    const options = { ...(store.character(c.id)?.options || {}) };
+    if (locked) delete options.locked; else options.locked = true;
+    store.updateCharacter(c.id, { options });
+    toast(locked ? t('Scheda sbloccata') : t('Scheda bloccata: puoi segnare PF, slot, usi e condizioni'), 'ok');
+    redraw();
+  };
+
+  // ---- passa il personaggio all'altra edizione di D&D (i campi sono gli stessi)
+  const SWAP = { dnd5e: 'dnd2024', dnd2024: 'dnd5e' };
+  const switchEdition = async () => {
+    const target = store.system(SWAP[sys.id]);
+    if (!target) return;
+    const ok = await confirmDialog(t('Passare a {scheda}?', { scheda: t(target.name) }),
+      t('"{nome}" userà le regole e gli elenchi di incantesimi e condizioni di {scheda}. Tutto ciò che hai scritto resta com\'è, e puoi sempre tornare indietro.', { nome: store.character(c.id)?.name || c.name, scheda: t(target.name) }),
+      t('Passa'));
+    if (!ok) return;
+    store.updateCharacter(c.id, { systemId: target.id });
+    toast(t('Ora usa la scheda {scheda}', { scheda: t(target.name) }), 'ok');
+    redraw();
   };
 
   // ---- invia il personaggio con il pannello di condivisione del dispositivo
@@ -457,13 +562,14 @@ export function renderCharacter(root, id) {
   };
 
 
-  const header = h('header', { class: `topbar sheet-top${sys.theme ? ` ${sys.theme}` : ''}` },
+  const header = h('header', { class: `topbar sheet-top${sys.theme ? ` ${sys.theme}` : ''}${locked ? ' locked' : ''}` },
     h('a', { href: '#/', class: 'btn ghost sq', 'aria-label': t('Indietro'), title: t('Tutti i personaggi') }, icon('back')),
     h('div', { class: 'title-wrap' }, portrait, nameInput, h('span', { class: 'chip' }, t(sys.name))),
     h('div', { class: 'topbar-actions' },
+      locked ? h('button', { type: 'button', class: 'btn ghost sq lock-btn', title: t('Scheda bloccata: tocca per sbloccarla'), 'aria-label': t('Sblocca la scheda'), onclick: toggleLock }, icon('lock')) : null,
       h('button', { type: 'button', class: 'btn ghost sq undo-btn', title: t('Annulla l\'ultima modifica'), 'aria-label': t('Annulla l\'ultima modifica'), disabled: !us.stack.length, onclick: undo }, icon('undo')),
+      h('button', { type: 'button', class: 'btn ghost sq', title: t('Cerca nella scheda'), 'aria-label': t('Cerca nella scheda'), onclick: () => openSheetSearch(sheet.el) }, icon('search')),
       pipSupported() ? h('button', { type: 'button', class: 'btn ghost sq pip-btn', title: t('Finestra mobile: la scheda resta sopra le altre finestre'), 'aria-label': t('Finestra mobile'), onclick: openPip }, icon('pip')) : null,
-      h('button', { type: 'button', class: 'btn ghost sq', title: t('Colore della scheda'), 'aria-label': t('Colore della scheda'), onclick: chooseColor }, icon('palette')),
       menuButton([
         sys.levelUp ? { label: t('Sali di livello'), icon: 'up', onClick: async () => {
           const r = await batch(t('Sali di livello'), () => runLevelUp(sys, store.character(c.id).values, apply, redraw));
@@ -474,6 +580,8 @@ export function renderCharacter(root, id) {
         canRest ? { label: t('Riposo lungo'), icon: 'moon', onClick: () => rest('lungo') } : null,
         usesSpellList ? { label: t('Elenco incantesimi'), icon: 'book', onClick: () => openSpellList(sys.id) } : null,
         sys.status ? { label: t('Elenco condizioni'), icon: 'list', onClick: async () => { await openConditionList(sys.id); updateStatus(); } } : null,
+        { label: locked ? t('Sblocca la scheda') : t('Blocca la scheda'), icon: locked ? 'unlock' : 'lock', onClick: toggleLock },
+        { label: t('Colore della scheda'), icon: 'palette', onClick: chooseColor },
         { label: t('Impostazioni'), icon: 'gear', onClick: openSettings },
         { label: t('Invia personaggio'), icon: 'share', onClick: send },
         { label: t('Elimina'), icon: 'trash', danger: true, onClick: async () => {
@@ -483,7 +591,9 @@ export function renderCharacter(root, id) {
         } },
       ], { title: t('Altre azioni') })));
 
-  root.append(header, h('main', { class: 'sheet-main' }, status?.el, sheet.el));
+  const main = h('main', { class: `sheet-main${locked ? ' locked' : ''}` }, status?.el, sheet.el);
+  if (locked) guardLock(main);
+  root.append(header, main);
   // finestra mobile già aperta per questo personaggio: si ridisegna con la scheda
   if (pip?.id === c.id && !pip.win.closed) mountPip(pip.win);
   requestAnimationFrame(fitName);

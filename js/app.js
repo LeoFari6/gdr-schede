@@ -1,6 +1,7 @@
 import { store } from './store.js';
 import { toast } from './ui.js';
 import { applyTheme, applyAccent } from './theme.js';
+import { applyBackground } from './backgrounds.js';
 import { renderHome } from './views/home.js';
 import { renderCharacter, closePip } from './views/sheet.js';
 import { t, lang } from './i18n.js';
@@ -24,6 +25,7 @@ function route() {
   document.dispatchEvent(new CustomEvent('gdr-audio-play', { detail: null })); // cambiando pagina si ferma l'audio
   document.title = t('Schede GdR');
   applyAccent(document.documentElement, null);
+  applyBackground(document, null); // lo sfondo è del personaggio: la scheda lo rimette
   window.scrollTo(0, 0);
   keepAwake(false); // lo riaccende la scheda, se l'impostazione è attiva
   if (store.characters().length) keepData(); // c'è qualcosa da proteggere: niente pulizie automatiche

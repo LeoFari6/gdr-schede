@@ -21,6 +21,7 @@ export const FIELD_TYPES = {
   deathsaves: { label: 'Tiri contro morte (successi e fallimenti)' },
   hitdice: { label: 'Dadi vita (una riga per classe)' },
   features: { label: 'Privilegi (voci richiudibili con usi)' },
+  resources: { label: 'Riepilogo delle risorse (slot e usi)' },
   audio: { label: 'File audio' },
   image: { label: 'Immagine' },
 };

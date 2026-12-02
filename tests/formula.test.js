@@ -731,3 +731,25 @@ test('vista compatta: ogni sezione indicata esiste nella scheda', () => {
     for (const [, list] of s.compact) for (const id of list) assert.ok(ids.has(id), `${s.id}: ${id}`);
   }
 });
+
+test('sfondi: ogni sfondo dell\'elenco ha il suo file ed è nella cache offline', async () => {
+  const fs = await import('node:fs');
+  const { BACKGROUNDS } = await import('../js/backgrounds.js');
+  const sw = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+  assert.ok(BACKGROUNDS.length >= 3);
+  for (const b of BACKGROUNDS) {
+    assert.ok(fs.existsSync(new URL(`../${b.file}`, import.meta.url)), b.file);
+    assert.ok(sw.includes(`./${b.file}`), `sw.js: ${b.file}`);
+  }
+});
+
+test('Cyberpunk RED: barra di partita senza le regole di D&D', async () => {
+  globalThis.document ??= { addEventListener() {} };
+  const cpr = BUILTIN_SYSTEMS.find((s) => s.id === 'cyberpunk-red');
+  assert.ok(cpr.status && cpr.status.noConcentration && cpr.status.noExhaustion && cpr.status.noKO);
+  const { manualConditions } = await import('../js/conditions.js');
+  assert.equal(manualConditions('cyberpunk-red').length, 0); // solo condizioni personalizzate
+  assert.equal(manualConditions('dnd5e').length, 14);
+  // lo stato di salute arriva dal campo calcolato
+  assert.equal(new Engine(cpr, { cor: 6, vol: 6, pf: 10 }).resolve('condizione'), 'Gravemente ferito');
+});
