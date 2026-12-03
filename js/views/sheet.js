@@ -421,6 +421,9 @@ export function renderCharacter(root, id) {
     } catch (e) { toast(t('Finestra mobile non disponibile: {err}', { err: e.message }), 'error', 5000); return; }
     const doc = win.document;
     copyStyles(doc);
+    // icona della finestra (il logo senza sfondo, come nella scheda del browser) e titolo
+    doc.head.append(Object.assign(doc.createElement('link'), { rel: 'icon', type: 'image/png', href: new URL('icons/icon-64.png', location.href).href }));
+    doc.title = document.title;
     doc.body.classList.add('floatwin');
     closeMenusOn(doc);
     doc.addEventListener('pointerdown', () => setUiDoc(doc), true); // finestre e messaggi si aprono lì
