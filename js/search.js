@@ -43,6 +43,22 @@ export function searchTargets(root) {
   return out.filter((r) => !r.el.closest('[hidden]:not(.sheet-page)') && !seen.has(r.el) && seen.add(r.el));
 }
 
+// per i collegamenti nei testi: a parità di nome, prima le cose "vere" della scheda, poi campi e sezioni
+const KIND_ORDER = ['feat', 'spell', 'item', 'attack', 'row', 'skill', 'note', 'field', 'section'];
+/**
+ * L'elemento della scheda con quel nome (per i collegamenti [[Nome]] nei testi): prima il nome
+ * esatto, poi uno che inizia così, poi uno che lo contiene. `from` = il collegamento stesso, che
+ * non porta mai alla voce in cui è scritto. Restituisce un risultato come searchTargets, o null.
+ */
+export function findTarget(root, name, from = null) {
+  const q = norm(name);
+  if (!q) return null;
+  const own = from?.closest('.feat-child, .feat, .f');
+  const all = searchTargets(root).filter((r) => r.el !== own)
+    .sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
+  return all.find((r) => norm(r.name) === q) || all.find((r) => norm(r.name).startsWith(q)) || all.find((r) => norm(r.name).includes(q)) || null;
+}
+
 // il nome con la parte cercata in evidenza (senza badare a maiuscole e accenti)
 function marked(name, q) {
   const folded = [...name].map((c) => c.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase() || c).join('');
@@ -90,10 +106,14 @@ export function highlight(el) {
   }, 2200);
 }
 
-/** Finestra di ricerca per la scheda `root` (in stile "tavolozza": campo grande, risultati divisi per tab). */
-export async function openSheetSearch(root) {
+/**
+ * Finestra di ricerca per la scheda `root` (in stile "tavolozza": campo grande, risultati divisi per tab).
+ * `pick`: invece di portare al risultato lo restituisce (per scegliere a cosa collegare un testo);
+ * `query`: testo già scritto nel campo.
+ */
+export async function openSheetSearch(root, { pick = false, query = '' } = {}) {
   const all = searchTargets(root);
-  const input = h('input', { class: 'srch-input', type: 'search', placeholder: t('Cerca incantesimi, privilegi, oggetti, abilità…'), 'aria-label': t('Cerca nella scheda'), autocomplete: 'off', enterkeyhint: 'search' });
+  const input = h('input', { class: 'srch-input', type: 'search', value: query, placeholder: pick ? t('Cerca la parte della scheda da collegare…') : t('Cerca incantesimi, privilegi, oggetti, abilità…'), 'aria-label': t('Cerca nella scheda'), autocomplete: 'off', enterkeyhint: 'search' });
   const list = h('div', { class: 'srch-list', role: 'listbox' });
   const foot = h('div', { class: 'srch-foot' });
   let shown = [];
@@ -114,7 +134,7 @@ export async function openSheetSearch(root) {
       : [];
     active = 0;
     if (!q) {
-      list.replaceChildren(h('div', { class: 'srch-hint' }, icon('search'), h('span', {}, t('Scrivi un nome: ti porto dove si trova nella scheda.'))));
+      list.replaceChildren(h('div', { class: 'srch-hint' }, icon('search'), h('span', {}, pick ? t('Scrivi un nome: il testo porterà lì con un tocco.') : t('Scrivi un nome: ti porto dove si trova nella scheda.'))));
       foot.textContent = '';
       return;
     }
@@ -155,5 +175,7 @@ export async function openSheetSearch(root) {
     // Invio: il risultato evidenziato (il primo, se non ti sei spostato con le frecce)
     actions: [{ label: 'ok', value: () => picked || shown[active] || null, cls: 'primary sys-hidden' }],
   });
+  if (pick) return r || null;
   if (r) reveal(root, r);
+  return null;
 }

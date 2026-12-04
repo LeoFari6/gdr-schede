@@ -1,6 +1,6 @@
 // Impostazioni: righe con interruttore usate nella home (impostazioni generali),
 // nella scheda (generali + del personaggio) e alla creazione di un personaggio D&D.
-import { h, icon, modal } from './ui.js';
+import { h, icon, modal, confirmDialog } from './ui.js';
 import { store } from './store.js';
 import { t, lang, setLang, LANGS } from './i18n.js';
 import { allFields, hasWeight, weightEnabled } from './engine.js';
@@ -12,7 +12,7 @@ import { BACKGROUNDS } from './backgrounds.js';
 export const switchRow = ({ ico, title, text, on, disabled, onChange }) => h('label', { class: `set-row${disabled ? ' off' : ''}` },
   h('span', { class: 'set-ico' }, icon(ico)),
   h('span', { class: 'set-txt' }, h('strong', {}, title), text ? h('small', {}, text) : null),
-  h('input', { type: 'checkbox', class: 'switch', checked: on, disabled, onchange: (e) => onChange(e.target.checked) }));
+  h('input', { type: 'checkbox', class: 'switch', checked: on, disabled, onchange: async (e) => { const el = e.target; if ((await onChange(el.checked)) === false) el.checked = !el.checked; } })); // false = annullato
 
 // riga con una scelta tra pochi valori (pulsanti affiancati)
 const segRow = ({ ico, title, text, choices, current, onPick }) => {
@@ -37,7 +37,7 @@ export const generalDraft = () => ({ lang, theme: store.setting('theme') || 'aut
 export function generalRows(draft) {
   return [
     segRow({
-      ico: 'globe', title: t('Lingua'), text: t('Vale per tutta l\'app su questo dispositivo.'),
+      ico: 'globe', title: t('Lingua'), text: t('Per tutta l\'app, su questo dispositivo.'),
       choices: Object.entries(LANGS), current: draft.lang, onPick: (k) => { draft.lang = k; },
     }),
     segRow({
@@ -114,30 +114,67 @@ function backgroundRow(current, onPick) {
  * (`onBackground(id)` lo mostra subito, prima ancora di chiudere le impostazioni).
  */
 export function characterRows(sys, { get, setOpt, setValue, background = false, onBackground }) {
+  // compagni: titolo e testo vengono dalla scheda (es. "Compagni e droni" in Cyberpunk RED)
+  const compField = allFields(sys).find((f) => f.type === 'companions' && f.variant !== 'forms');
+  const compSec = compField && (sys.sections || []).find((s) => (s.fields || []).includes(compField));
   return [
     ...toggleFieldsOf(sys).map((f) => switchRow({
       ico: 'plus', title: t(f.settingLabel || f.label), text: f.settingText ? t(f.settingText) : null,
       on: !!(get().values[f.key] ?? f.default),
       onChange: (on) => setValue(f.key, on || undefined),
     })),
+    // caselle che possono diventare un contatore (es. ispirazione)
+    ...allFields(sys).filter((f) => f.counterOption).map((f) => switchRow({
+      ico: 'list', title: t(f.counterLabel || f.label),
+      text: t('Più di una alla volta, con un massimo se vuoi.'),
+      on: !!get().options[f.counterOption],
+      onChange: (on) => {
+        // tornando alla casella: segnata se ce n'era almeno una
+        const v = get().values[f.key];
+        if (!on && typeof v === 'number') setValue(f.key, v > 0 || undefined);
+        if (on && v === true) setValue(f.key, 1);
+        setOpt(f.counterOption, on);
+      },
+    })),
     sys.status && !sys.status.noKO ? switchRow({
       ico: 'alert', title: t('Privo di sensi a 0 PF'),
-      text: t('A 0 punti ferita la condizione si attiva da sola, e si toglie quando recuperi PF.'),
+      text: t('Si attiva da sola a 0 PF, si toglie quando ti curi.'),
       on: !get().options.noAutoKO, onChange: (on) => setOpt('noAutoKO', !on),
     }) : null,
     sys.status ? switchRow({
-      ico: 'hourglass', title: t('Effetti a tempo'),
-      text: t('Effetti con una durata in round (incantesimi, ira…) che scalano con "Fine turno".'),
-      on: !!get().options.effects, onChange: (on) => setOpt('effects', on),
+      ico: 'wand', title: t('Effetti'),
+      text: t(sys.effects?.settingText || 'Cosa fanno, quanto durano, come cambiano le statistiche.'),
+      on: !!get().options.effects, onChange: async (on) => {
+        // spegnendoli, gli effetti attivi si tolgono (altrimenti cambierebbero le statistiche di nascosto)
+        const n = Array.isArray(get().values._effetti) ? get().values._effetti.length : 0;
+        if (!on && n && !(await confirmDialog(t('Togliere gli effetti attivi?'), t('Disattivando gli effetti, quelli attivi ({n}) vengono tolti e le statistiche tornano normali.', { n }), t('Togli'), true))) return false;
+        if (!on && n) setValue('_effetti', undefined);
+        setOpt('effects', on);
+      },
     }) : null,
     allFields(sys).some((f) => f.type === 'resources') ? switchRow({
-      ico: 'list', title: t('Riquadro Risorse'),
-      text: t('Slot e usi dei privilegi riuniti in fondo alla tab Principale.'),
+      ico: 'list', title: t('Riquadro Risorse e azioni'),
+      text: t('Slot, usi e contatori in fondo alla tab Principale.'),
       on: !get().options.noResources, onChange: (on) => setOpt('noResources', !on),
+    }) : null,
+    allFields(sys).some((f) => f.type === 'resources') ? switchRow({
+      ico: 'target', title: t('Azioni disponibili'),
+      text: t('Nel riquadro: cosa puoi usare, diviso per azione.'),
+      on: !get().options.noActions, onChange: (on) => setOpt('noActions', !on),
+    }) : null,
+    compField ? switchRow({
+      ico: 'paw', title: t(compSec?.title || 'Compagni ed evocazioni'),
+      text: t(compField.settingText || 'Una mini-scheda per ognuno, in una tab.'),
+      on: !!get().options.companions, onChange: (on) => setOpt('companions', on),
+    }) : null,
+    allFields(sys).some((f) => f.type === 'companions' && f.variant === 'forms') ? switchRow({
+      ico: 'paw', title: t('Forme selvatiche'),
+      text: t('Le creature in cui ti trasformi, in una tab.'),
+      on: !!get().options.wildShapes, onChange: (on) => setOpt('wildShapes', on),
     }) : null,
     hasWeight(sys) ? switchRow({
       ico: 'weight', title: t('Peso e ingombro'),
-      text: t('Peso degli oggetti e capacità di carico nell\'equipaggiamento.'),
+      text: t('Peso degli oggetti e capacità di carico.'),
       on: weightEnabled(get().options), onChange: (on) => setOpt('weight', on),
     }) : null,
     background ? backgroundRow(get().options.background, (id) => { const o = get().options; if (id) o.background = id; else delete o.background; onBackground?.(id); }) : null,
@@ -169,7 +206,7 @@ export async function openGeneralSettings({ files = [], lists = [] } = {}) {
   const draft = generalDraft();
   const body = h('div', { class: 'set-list' });
   const later = (fn) => { after = fn; body.closest('dialog')?.dispatchEvent(new Event('cancel', { cancelable: true })); };
-  body.append(...generalRows(draft),
+  body.append(h('h3', { class: 'set-h' }, t('Questo dispositivo')), ...generalRows(draft),
     lists.length ? h('h3', { class: 'set-h' }, t('Elenchi')) : '',
     // un blocco per edizione: nome, cosa contiene e i pulsanti dei suoi elenchi
     ...lists.map((g) => h('div', { class: 'set-group' },
@@ -199,7 +236,7 @@ export function nameTitle(value = '', onEnter) {
 }
 
 export async function askCharacterOptions(sys, startName = '') {
-  const state = { name: startName, options: {}, values: {} };
+  const state = { name: startName, options: { effects: true }, values: {} }; // gli effetti partono accesi
   const rows = characterRows(sys, {
     get: () => state,
     setOpt: (k, on) => setFlag(state.options, k, on),

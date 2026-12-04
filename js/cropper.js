@@ -16,7 +16,7 @@ const loadImage = (src) => new Promise((resolve, reject) => {
  * Apre il ritaglio. `src` è un indirizzo d'immagine (anche data: o blob:).
  * Restituisce l'immagine ritagliata come data URL JPEG, oppure null se si annulla.
  */
-export async function cropImage(src) {
+export async function cropImage(src, { hint = '' } = {}) {
   const img = await loadImage(src);
   const view = h('div', { class: 'crop-view' });
   const pic = h('img', { src, alt: '', draggable: false });
@@ -83,7 +83,8 @@ export async function cropImage(src) {
     body: h('div', { class: 'crop' },
       view,
       h('div', { class: 'crop-tools' }, h('span', { class: 'crop-minus', 'aria-hidden': 'true' }, '−'), slider, h('span', { class: 'crop-plus', 'aria-hidden': 'true' }, '+')),
-      h('p', { class: 'muted small' }, t('Trascina per spostarla, usa il cursore (o due dita) per lo zoom. Il cerchio mostra come si vedrà nel nome e nella home.'))),
+      // hint: dove si vedrà il tondo (di base: il ritratto del personaggio)
+      h('p', { class: 'muted small' }, hint || t('Trascina per spostarla, usa il cursore (o due dita) per lo zoom. Il cerchio mostra come si vedrà nel nome e nella home.'))),
     actions: [{ label: t('Annulla'), value: false }, { label: t('Usa'), value: true, cls: 'primary' }],
   });
   if (!ok) return null;

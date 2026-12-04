@@ -22,6 +22,8 @@ export const FIELD_TYPES = {
   hitdice: { label: 'Dadi vita (una riga per classe)' },
   features: { label: 'Privilegi (voci richiudibili con usi)' },
   resources: { label: 'Riepilogo delle risorse (slot e usi)' },
+  counters: { label: 'Contatori liberi' },
+  companions: { label: 'Compagni ed evocazioni' },
   audio: { label: 'File audio' },
   image: { label: 'Immagine' },
 };
@@ -35,12 +37,34 @@ export function defaultValue(f) {
   switch (f.type) {
     case 'number': case 'stat': case 'dots': case 'skill': return 0;
     case 'checkbox': return false;
-    case 'list': case 'features': case 'audio': return [];
+    case 'list': case 'features': case 'audio': case 'counters': case 'companions': return [];
     case 'resource': return null; // null = pari al massimo
     case 'select': return f.options?.[0] ?? '';
     default: return '';
   }
 }
+
+// ---- effetti (incantesimi, ire, ispirazioni, oggetti…) ------------------------------
+// Si salvano in values._effetti = [{ id, name, durata, rounds, testo, mods: [{ key, val }] }].
+// durata: 'round' (scala con "Fine turno"), 'breve' / 'lungo' (finisce con quel riposo),
+// 'sempre' (finché non lo togli). Senza durata è un vecchio effetto a tempo: 'round'.
+// mods: di quanto cambia una statistica (+2 alla CA, −1 alla Forza…): la scheda ne tiene conto.
+export const DURATIONS = ['round', 'breve', 'lungo', 'sempre'];
+export const durationOf = (e) => (DURATIONS.includes(e?.durata) ? e.durata : 'round');
+export const MAX_MOD = 99;
+
+/** Effetti validi del personaggio (con un nome; quelli a round con almeno un round). */
+export const activeEffects = (values) => (Array.isArray(values?._effetti)
+  ? values._effetti.filter((e) => e && String(e.name || '').trim() && (durationOf(e) !== 'round' || Number(e.rounds) > 0))
+  : []);
+
+/** Modifiche valide di un effetto: [{ key, val }] con val intero diverso da zero. */
+export const effectMods = (e) => (Array.isArray(e?.mods) ? e.mods : [])
+  .map((m) => ({ key: String(m?.key || ''), val: Math.max(-MAX_MOD, Math.min(MAX_MOD, Math.round(Number(m?.val) || 0))) }))
+  .filter((m) => KEY_RE.test(m.key) && m.val);
+
+/** Campi che un effetto può modificare: numeri, caratteristiche, valori calcolati e abilità. */
+export const MODDABLE = new Set(['number', 'stat', 'computed', 'skill']);
 
 export class Engine {
   constructor(system, values = {}) {
@@ -50,6 +74,30 @@ export class Engine {
     for (const f of allFields(system)) if (f.key) this.fields.set(f.key, f);
     this.cache = new Map();
     this.stack = new Set();
+  }
+
+  /** Modifiche degli effetti attivi su un campo: [{ name, val }]. */
+  bonusInfo(key) {
+    if (!this.bonuses) {
+      this.bonuses = new Map();
+      for (const e of activeEffects(this.values)) {
+        for (const m of effectMods(e)) {
+          if (!this.bonuses.has(m.key)) this.bonuses.set(m.key, []);
+          this.bonuses.get(m.key).push({ id: e.id, name: String(e.name).trim(), val: m.val });
+        }
+      }
+    }
+    return this.bonuses.get(key) || [];
+  }
+
+  /** Somma delle modifiche degli effetti su un campo (0 se nessuna). */
+  bonus(key) {
+    return this.bonusInfo(key).reduce((s, x) => s + x.val, 0);
+  }
+
+  withBonus(f, v) {
+    const b = this.bonus(f.key);
+    return b && typeof v === 'number' && Number.isFinite(v) ? v + b : v;
   }
 
   raw(f) {
@@ -109,7 +157,8 @@ export class Engine {
     const v = this.raw(f);
     if (f.type === 'checkbox') return v ? 1 : 0;
     if (f.type === 'resource') return this.value(f);
-    if (['number', 'stat', 'dots', 'skill'].includes(f.type)) return toNum(v);
+    if (f.type === 'number' || f.type === 'stat') return this.value(f); // con le modifiche degli effetti (es. il punteggio per il modificatore)
+    if (['dots', 'skill'].includes(f.type)) return toNum(v);
     return v;
   }
 
@@ -125,14 +174,15 @@ export class Engine {
 
   value(f) {
     switch (f.type) {
-      case 'computed': { const m = this.manual(f.key); return m !== undefined ? m : this.memo(f.key, () => this.ownFormula(f.formula || '0', f)); }
-      case 'skill': { const m = this.manual(f.key); return m !== undefined ? m : this.memo(f.key, () => this.ownFormula(f.formula || '@this', f)); }
+      case 'computed': { const m = this.manual(f.key); return this.withBonus(f, m !== undefined ? m : this.memo(f.key, () => this.ownFormula(f.formula || '0', f))); }
+      case 'skill': { const m = this.manual(f.key); return this.withBonus(f, m !== undefined ? m : this.memo(f.key, () => this.ownFormula(f.formula || '@this', f))); }
       case 'resource': {
         const v = this.raw(f);
         return v === null || v === '' || v === undefined ? this.max(f) : toNum(v);
       }
       case 'list': case 'features': case 'audio': return (this.raw(f) || []).length;
-      case 'number': case 'stat': case 'dots': return toNum(this.raw(f));
+      case 'number': case 'stat': return this.withBonus(f, toNum(this.raw(f)));
+      case 'dots': return toNum(this.raw(f));
       case 'checkbox': return this.raw(f) ? 1 : 0;
       case 'image': return 0;
       default: return this.raw(f) ?? '';
@@ -290,6 +340,8 @@ export function validateSystem(system) {
 // ---- privilegi ---------------------------------------------------------------
 export const RECHARGE = ['', 'Riposo breve', 'Riposo lungo', 'Alba', 'Altro'];
 export const MAX_USES = 99;
+/** Con cosa si usa un privilegio (per la sezione "Azioni disponibili"); '' = non è un'azione. */
+export const ACTION_TYPES = ['', 'Azione', 'Azione bonus', 'Reazione', 'Altro'];
 
 /** Contatore dentro un privilegio (es. Punti Stregoneria): max è un numero o una formula. */
 export function normalizeCounter(r = {}) {
@@ -304,7 +356,7 @@ export function normalizeCounter(r = {}) {
 
 /**
  * Porta una voce di privilegio alla forma attuale:
- * { nome, testo, usi, usati, ricarica, aperto, contatori: [...], figli: [...] }.
+ * { nome, testo, usi, usati, ricarica, azione, aperto, contatori: [...], figli: [...] }.
  * Accetta anche le righe delle vecchie liste ({ nome, note, usi: "2/riposo lungo" }).
  * I sotto-privilegi senza stato salvato partono aperti.
  */
@@ -315,6 +367,7 @@ export function normalizeFeature(r = {}, depth = 0) {
     usi: 0,
     usati: toNum(r.usati),
     ricarica: RECHARGE.includes(r.ricarica) ? r.ricarica : '',
+    azione: ACTION_TYPES.includes(r.azione) ? r.azione : '',
     aperto: r.aperto === undefined ? depth === 1 : !!r.aperto,
     contatori: Array.isArray(r.contatori) ? r.contatori.map(normalizeCounter) : [],
     figli: depth === 0 && Array.isArray(r.figli) ? r.figli.map((c) => normalizeFeature(c, 1)) : [],

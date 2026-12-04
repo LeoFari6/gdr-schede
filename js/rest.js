@@ -21,7 +21,7 @@ export function describeRest(system, values, changes) {
   for (const key of Object.keys(changes)) {
     // stato del personaggio (status.js): indebolimento e concentrazione
     if (key === '_indebolimento') { add({ label: t('Indebolimento'), from: Number(values[key]) || 0, to: Number(changes[key]) || 0, hint: t('livello') }); continue; }
-    if (key === '_effetti') { add({ label: t('Effetti a tempo'), from: effectList(values).length, to: effectList({ _effetti: changes[key] }).length, hint: t('attivi') }); continue; }
+    if (key === '_effetti') { add({ label: t('Effetti'), from: effectList(values).length, to: effectList({ _effetti: changes[key] }).length, hint: t('attivi') }); continue; }
     if (key === '_concentrazione') { if (values[key]) add({ label: t('Concentrazione'), from: String(values[key]), to: t('terminata') }); continue; }
     const f = fields.get(key);
     if (!f) continue;

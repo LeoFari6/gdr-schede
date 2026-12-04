@@ -213,7 +213,18 @@ function spellcasting(n, ed = '2014') {
   };
 }
 
+// statistiche che un effetto può cambiare (vedi effects.js): sezioni intere, più singoli campi,
+// meno quelli che non ha senso toccare
+const DND_EFFECTS = {
+  settingText: 'Incantesimi, ira, ispirazioni ricevute: quanto durano e cosa cambiano.', // testo nelle impostazioni
+  sections: ['caratteristiche', 'combattimento', 'salvezza', 'abilita', 'magia', 'magia_2'],
+  extra: [['combattimento', 'pf_max', 'PF massimi']],
+  skip: ['comp', 'mod_inc', 'mod_inc_2'],
+  labels: { magia: 'Incantesimi · 1ª classe', magia_2: 'Incantesimi · 2ª classe' },
+};
+
 export const DND5E = {
+  effects: DND_EFFECTS,
   id: 'dnd5e',
   name: 'D&D 5ª edizione',
   tagline: 'Regole del 2014', // sotto il nome, nella scelta della scheda
@@ -238,7 +249,7 @@ export const DND5E = {
   description: 'Caratteristiche, competenze, tiri salvezza, attacchi, incantesimi con slot (anche multiclasse), privilegi e inventario.',
   // vista compatta della finestra mobile: [tab, sezioni]
   compact: [
-    ['Partita', ['combattimento', 'pf', 'attacchi', 'risorse']],
+    ['Partita', ['combattimento', 'pf', 'attacchi', 'forme', 'compagni', 'risorse']],
     ['Abilità', ['caratteristiche', 'salvezza', 'abilita']],
     ['Equipaggiamento', ['equip', 'monete']],
     ['Incantesimi', ['magia', 'magia_2']],
@@ -257,12 +268,12 @@ export const DND5E = {
         { key: 'classe_2', label: 'Seconda classe', type: 'text', suggestions: DND_CLASSES, placeholder: 'Scegli o scrivi (homebrew)', showIf: '@multiclasse' },
         { key: 'livello_2', label: 'Livello seconda classe', type: 'number', default: 1, showIf: '@multiclasse' },
         // Si attiva dal menu ⋯ della scheda, non è mostrata nella griglia.
-        { key: 'multiclasse', label: 'Multiclasse', type: 'checkbox', menu: true, settingLabel: 'Seconda classe (multiclasse)', settingText: 'Aggiunge classe, dadi vita, incantesimi e privilegi di una seconda classe.' },
+        { key: 'multiclasse', label: 'Multiclasse', type: 'checkbox', menu: true, settingLabel: 'Seconda classe (multiclasse)', settingText: 'Classe, dadi vita, incantesimi e privilegi in più.' },
         { key: 'specie', label: 'Razza', type: 'text' },
         { key: 'background', label: 'Background', type: 'text' },
         { key: 'allineamento', label: 'Allineamento', type: 'select', options: ['', 'Legale buono', 'Neutrale buono', 'Caotico buono', 'Legale neutrale', 'Neutrale', 'Caotico neutrale', 'Legale malvagio', 'Neutrale malvagio', 'Caotico malvagio'] },
         { key: 'px', label: 'Punti esperienza', type: 'number' },
-        { key: 'ispirazione', label: 'Ispirazione', type: 'checkbox' },
+        { key: 'ispirazione', label: 'Ispirazione', type: 'checkbox', counterOption: 'inspirationCounter', counterLabel: 'Ispirazioni multiple' }, // dalle impostazioni può diventare un contatore (con massimo)
       ],
     },
     {
@@ -273,7 +284,7 @@ export const DND5E = {
       // valori da avere sempre sotto mano (non solo in combattimento: anche percezione passiva e velocità)
       id: 'combattimento', title: 'In gioco', tab: 'Principale', columns: 5, tiles: true,
       fields: [
-        { key: 'ca', label: 'Classe armatura', type: 'number', default: 10 },
+        { key: 'ca', label: 'Classe armatura', type: 'number', default: 10, shield: true },
         { key: 'iniziativa', label: 'Iniziativa', type: 'computed', formula: '@des_mod', signed: true },
         { key: 'velocita', label: 'Velocità', type: 'text', default: '9 m' },
         { key: 'comp', label: 'Bonus competenza', type: 'computed', formula: '2 + floor((@livello_tot - 1) / 4)', signed: true },
@@ -324,10 +335,15 @@ export const DND5E = {
       }],
     },
     {
-      // tutto ciò che si consuma in un colpo d'occhio: slot e usi dei privilegi (si segna anche qui);
+      // tutto ciò che si consuma in un colpo d'occhio: slot e usi dei privilegi (si segna anche qui),
+      // e sotto le azioni disponibili (attacchi, incantesimi preparati, privilegi con "Si usa con");
       // ultima della tab Principale, si può togliere dalle impostazioni della scheda
-      id: 'risorse', title: 'Risorse', tab: 'Principale', columns: 1,
-      fields: [{ key: 'riepilogo_risorse', label: '', type: 'resources' }],
+      id: 'risorse', title: 'Risorse e azioni', tab: 'Principale', columns: 1,
+      // counters: i contatori scelti dal giocatore (frecce, cariche…), dentro il riquadro sotto gli usi
+      fields: [
+        { key: 'riepilogo_risorse', label: '', type: 'resources', counters: 'contatori_liberi' },
+        { key: 'contatori_liberi', label: 'Contatori', type: 'counters', hidden: true },
+      ],
     },
     {
       // lingue parlate e competenze che non hanno un posto nella scheda (armature, armi, strumenti)
@@ -364,6 +380,25 @@ export const DND5E = {
     spellcasting(1),
     spellcasting(2),
     // ---- tab Storia: chi è il personaggio ----
+    // ---- compagni e forme selvatiche: due opzioni delle impostazioni (spente nei personaggi nuovi).
+    // Con una sola accesa la tab ha il suo nome; con tutte e due stanno nella stessa tab ("tabWith").
+    {
+      // le forme in cui ci si trasforma: stessa mini-scheda, una si segna come quella assunta
+      id: 'forme', title: 'Forme selvatiche', tab: 'Forme selvatiche', option: 'wildShapes', tabWith: { option: 'companions', tab: 'Compagni e forme' }, columns: 1,
+      fields: [{ key: 'forme_selvatiche', label: '', type: 'companions', variant: 'forms', stats: [
+        { key: 'ca', label: 'Classe armatura', short: 'CA', placeholder: 'es. 13' },
+        { key: 'vel', label: 'Velocità', placeholder: 'es. 12 m, nuotare 9 m' },
+        { key: 'gs', label: 'Grado di sfida', short: 'GS', placeholder: 'es. 1/4' },
+      ] }],
+    },
+    {
+      // famigli, cavalcature, evocazioni: una mini-scheda ciascuno
+      id: 'compagni', title: 'Compagni ed evocazioni', tab: 'Compagni', option: 'companions', tabWith: { option: 'wildShapes', tab: 'Compagni e forme' }, columns: 1,
+      fields: [{ key: 'compagni', label: '', type: 'companions', settingText: 'Famigli, cavalcature, evocazioni: una mini-scheda ciascuno.', stats: [
+        { key: 'ca', label: 'Classe armatura', short: 'CA', placeholder: 'es. 13' },
+        { key: 'vel', label: 'Velocità', placeholder: 'es. 12 m, volare 18 m' },
+      ] }],
+    },
     {
       id: 'aspetto', title: 'Aspetto', tab: 'Storia', columns: 6,
       fields: [
@@ -475,6 +510,7 @@ const CPR_WEAPON_SKILLS = [['Pistole', 'pistole'], ['Armi a spalla', 'spalla'], 
 const weaponRoll = CPR_WEAPON_SKILLS.reduceRight((rest, [l, k]) => `if(@row.abilita == "${l.replace(/'/g, "\\'")}", @${k}, ${rest})`, '0');
 
 export const CYBERPUNK_RED = {
+  effects: { settingText: 'Droghe, programmi, cyberware attivato: quanto durano e cosa cambiano.', sections: ['stat', 'combattimento', 'ab_0', 'ab_1', 'ab_2', 'ab_3', 'ab_4', 'ab_5', 'ab_6', 'ab_7', 'ab_8'] }, // statistiche che un effetto può cambiare
   id: 'cyberpunk-red',
   name: 'Cyberpunk RED',
   tagline: 'Edgerunner a Night City',
@@ -483,7 +519,7 @@ export const CYBERPUNK_RED = {
   // (niente concentrazione, indebolimento e privo di sensi, che sono di D&D)
   status: { hp: 'pf', health: 'condizione', injuries: { key: 'ferite', name: 'ferita', effect: 'effetto' }, noConcentration: true, noExhaustion: true, noKO: true },
   compact: [
-    ['Partita', ['salute', 'combattimento', 'armi', 'ferite']],
+    ['Partita', ['salute', 'combattimento', 'armi', 'compagni', 'ferite']],
     ['Abilità', ['stat', ...CPR_SKILLS.map((_, i) => `ab_${i}`)]],
     ['Equipaggiamento', ['cyberware', 'equip', 'net']],
   ],
@@ -534,6 +570,7 @@ export const CYBERPUNK_RED = {
         { key: 'sp_testa_max', label: 'SP testa massima', type: 'number', default: 0, hidden: true },
         { key: 'sp_corpo', label: 'SP corpo', type: 'resource', max: '@sp_corpo_max', editableMax: true, emphasis: 'compact' },
         { key: 'sp_corpo_max', label: 'SP corpo massima', type: 'number', default: 0, hidden: true },
+        { key: 'contatori_liberi', label: 'Contatori', type: 'counters' },
       ],
     },
     {
@@ -610,6 +647,15 @@ export const CYBERPUNK_RED = {
       ],
     },
     // ---- tab Storia (lifepath) ----
+    // ---- tab Compagni (facoltativa, dalle impostazioni: spenta nei personaggi nuovi) ----
+    {
+      // droni, animali, alleati: una mini-scheda ciascuno
+      id: 'compagni', title: 'Compagni e droni', tab: 'Compagni', option: 'companions', columns: 1,
+      fields: [{ key: 'compagni', label: '', type: 'companions', settingText: 'Droni, animali, alleati: una mini-scheda ciascuno.', stats: [
+        { key: 'sp', label: 'SP', placeholder: 'es. 11' },
+        { key: 'mov', label: 'MOV', placeholder: 'es. 4' },
+      ] }],
+    },
     {
       id: 'lifepath', title: 'Lifepath', tab: 'Storia', columns: 2,
       fields: [
@@ -670,6 +716,7 @@ export const DND2024 = (() => {
   const field = (k) => s.sections.flatMap((x) => x.fields).find((f) => f.key === k);
   field('specie').label = 'Specie';
   field('ispirazione').label = 'Ispirazione eroica';
+  field('ispirazione').counterLabel = 'Ispirazioni eroiche multiple';
   s.sections.find((x) => x.id === 'privilegi_razza').title = 'Privilegi di specie{if(@specie == "", "", concat(" · ", @specie))}';
   s.sections.find((x) => x.id === 'privilegi_altri').title = 'Talenti (anche d\'origine) e altri privilegi';
   // maestria: la proprietà dell'arma che il personaggio padroneggia (es. Spinta, Rallentare)

@@ -1,21 +1,24 @@
 // Disegna una scheda a partire da un modello e dai valori di un personaggio.
 // Usato dalla vista "scheda" e dalla stampa.
 import { h, icon, toast, pickFile, modal, isFocused, confirmDialog, holdRepeat, menuButton } from './ui.js';
-import { Engine, allFields, defaultValue, weightEnabled, normalizeFeature, normalizeCounter, counterMax, RECHARGE, MAX_USES } from './engine.js';
+import { Engine, allFields, defaultValue, weightEnabled, normalizeFeature, normalizeCounter, counterMax, RECHARGE, MAX_USES, ACTION_TYPES } from './engine.js';
 import { toNum, formatValue, interpolate } from './formula.js';
-import { richText, autoGrow, FORMAT_HINT, plainText, editTableDialog, tableToText, replaceTable } from './richtext.js';
+import { richText, plainText, replaceTable } from './richtext.js';
+import { richEditor } from './rich-editor.js';
 import { loadSpells, searchSpells } from './spells.js';
-import { addImageFromFile, setImageSize, compressImage, putImage, getImage, newImageId, imageUrl } from './images.js';
+import { setImageSize, compressImage, putImage, getImage, newImageId, imageUrl } from './images.js';
 import { cropImage } from './cropper.js';
 import { trimAudio, trimRange, fmtTime } from './audio-trim.js';
 import { needsConcentration } from './status.js';
 import { openSpellList } from './views/spell-list.js';
-import { reveal } from './search.js';
+import { reveal, findTarget } from './search.js';
 import { t as tr, tValues, toStored, locale } from './i18n.js';
+import { renderCounters, renderCompanions } from './extras.js';
 
 // options.weight: mostra campi e colonne marcati "weight" (peso/ingombro).
 // options.print: versione da stampare (tutte le tab in fila, tutto aperto, niente vuoti).
-export function renderSheet({ system, values, onChange, options = { weight: true }, initialTab, onTab, batch }) {
+// onEffect(ids): tocco sull'etichetta di una statistica cambiata da effetti (si apre l'effetto)
+export function renderSheet({ system, values, onChange, options = { weight: true }, initialTab, onTab, batch, onEffect = null }) {
   let engine = null;
   const getEngine = () => (engine ||= new Engine(system, values));
   const updaters = [];
@@ -28,6 +31,58 @@ export function renderSheet({ system, values, onChange, options = { weight: true
   const refresh = () => {
     engine = null;
     for (const u of updaters) u();
+    markEffects();
+  };
+  // statistiche cambiate da un effetto (es. +2 alla CA): valore colorato e un'etichetta che dice
+  // di quanto e da cosa (i numeri scritti a mano restano quelli, accanto si vede il totale)
+  let marked = null; // la scheda, quando è costruita
+  const markEffects = () => {
+    if (!marked) return;
+    const e = getEngine();
+    for (const w of marked.querySelectorAll('.f[data-key]')) {
+      const f = e.fields.get(w.dataset.key);
+      // contatori col massimo in un altro campo (es. PF → pf_max): conta quel campo
+      const maxKey = f?.type === 'resource' && f.editableMax ? /^@(\w+)$/.exec(String(f.max || '').trim())?.[1] : null;
+      const info = f ? e.bonusInfo(maxKey || f.key) : [];
+      // numeri scritti a mano (CA, punteggi): la casella mostra il totale, toccandola torna il valore base
+      const inp = f && (f.type === 'number' || f.type === 'stat') ? w.querySelector('input.num, input.stat-score') : null;
+      const maxInp = maxKey ? w.querySelector('.res-max-input') : null; // il massimo lo mostra già col totale
+      maxInp?.classList.toggle('eff-val', !!info.length);
+      if (!info.length) {
+        if (w._effTag) { w._effTag.remove(); w._effTag = null; w.classList.remove('has-eff'); }
+        if (inp?.dataset.eff) { delete inp.dataset.eff; inp.classList.remove('eff-val'); if (!isFocused(inp)) inp.value = String(e.raw(f) ?? ''); }
+        continue;
+      }
+      if (inp) {
+        if (!inp._effHook) {
+          inp._effHook = true;
+          inp.addEventListener('focus', () => { if (inp.dataset.eff) inp.value = inp.dataset.base; });
+          inp.addEventListener('blur', () => markEffects());
+        }
+        inp.dataset.base = String(e.raw(f) ?? '');
+        inp.dataset.eff = '1';
+        inp.classList.add('eff-val');
+        if (!isFocused(inp)) inp.value = String(e.safe(() => e.value(f)).value ?? '');
+      }
+      const sum = info.reduce((n, x) => n + x.val, 0);
+      const sign = (n) => (n > 0 ? `+${n}` : n < 0 ? `−${Math.abs(n)}` : '±0');
+      if (!w._effTag || !w._effTag.isConnected) {
+        w._effTag?.remove();
+        // un tocco apre l'effetto (o la scelta, se sono più d'uno); non apre la modifica del campo
+        const tag = h('span', { class: 'eff-tag', role: 'button', tabindex: '0' });
+        const open = (ev) => { ev.preventDefault(); ev.stopPropagation(); onEffect?.([...new Set(getEngine().bonusInfo(tag.dataset.key).map((x) => x.id))]); };
+        tag.addEventListener('click', open);
+        tag.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') open(ev); });
+        w._effTag = tag;
+        (w.querySelector('.skill-name, .lbl') || w).append(tag);
+      }
+      w._effTag.dataset.key = maxKey || f.key;
+      w._effTag.textContent = sign(sum);
+      const base = inp ? inp.dataset.base : maxKey ? String(e.raw(e.fields.get(maxKey)) ?? '') : '';
+      w._effTag.title = [...info.map((x) => `${x.name} ${sign(x.val)}`), base !== '' ? tr('Senza effetti: {n}', { n: base || '0' }) : '', onEffect ? tr('Tocca per aprire l\'effetto') : ''].filter(Boolean).join('\n');
+      w._effTag.setAttribute('aria-label', tr('Cambiato da: {nomi}', { nomi: info.map((x) => `${x.name} ${sign(x.val)}`).join(', ') }));
+      w.classList.add('has-eff');
+    }
   };
 
   // ---- costruzione dei campi --------------------------------------------
@@ -38,13 +93,17 @@ export function renderSheet({ system, values, onChange, options = { weight: true
   const tabs = [];
   for (const s of system.sections || []) {
     if (s.hide) continue; // sezione tenuta solo per le formule (es. vista compatta)
-    const name = s.tab || 'Scheda'; // nome interno (resta in italiano); si traduce quando si mostra
+    if (s.option && !options[s.option]) continue; // sezione facoltativa spenta dalle impostazioni (la tab sparisce se resta vuota)
+    // nome interno (resta in italiano; si traduce quando si mostra). "tabWith": con un'altra opzione
+    // accesa la sezione va in una tab condivisa (es. compagni e forme selvatiche insieme)
+    const name = (s.tabWith && options[s.tabWith.option] ? s.tabWith.tab : s.tab) || 'Scheda';
     let tab = tabs.find((t) => t.name === name);
     if (!tab) tabs.push((tab = { name, sections: [] }));
     tab.sections.push(s);
   }
 
   const root = h('div', { class: `sheet${system.theme ? ` ${system.theme}` : ''}` });
+  marked = root;
   const pages = tabs.map((t) => h('div', { class: 'sheet-page', dataset: { tab: t.name } },
     ctx.print && tabs.length > 1 ? h('h2', { class: 'print-tab' }, tr(t.name)) : null,
     t.sections.map((s) => renderSection(s, ctx))));
@@ -63,10 +122,28 @@ export function renderSheet({ system, values, onChange, options = { weight: true
     };
     tabs.forEach((t, i) => bar.append(h('button', { type: 'button', role: 'tab', class: 'tab', onclick: () => select(i) }, tr(t.name))));
     root.append(bar);
+    // sfumatura sui bordi quando le tab scorrono di lato: dice che ce ne sono altre da quella parte
+    const fade = () => {
+      const max = bar.scrollWidth - bar.clientWidth;
+      bar.classList.toggle('fade-l', bar.scrollLeft > 2);
+      bar.classList.toggle('fade-r', bar.scrollLeft < max - 2);
+    };
+    bar.addEventListener('scroll', fade, { passive: true });
+    if (typeof ResizeObserver === 'function') new ResizeObserver(fade).observe(bar);
     select(Math.max(0, tabs.findIndex((t) => t.name === initialTab)));
     swipeTabs(root, bar, pages, () => current, select);
   }
   root.append(...pages);
+  // collegamenti nei testi ([[Nome]]): un tocco porta a quella parte della scheda, come la ricerca
+  root.addEventListener('click', (e) => {
+    const a = e.target.closest?.('a.rt-link');
+    if (!a || !root.contains(a) || a.closest('.rte-area')) return; // mentre si scrive lo gestisce l'editor
+    e.preventDefault();
+    e.stopPropagation(); // non apre la modifica del testo
+    const hit = findTarget(root, a.dataset.target, a);
+    if (hit) reveal(root, hit);
+    else toast(tr('«{nome}» non è nella scheda', { nome: a.dataset.target }), 'error');
+  }, true);
   refresh();
   return { el: root, refresh };
 }
@@ -287,7 +364,7 @@ function dragBar(bar, f, ctx, tempVal, tempKey) {
 // valuta una formula qualsiasi (es. il nome di una classe) con i valori della scheda
 const evalName = (eng, src) => interpolate(`{${src}}`, eng.resolver()).trim();
 
-const WIDE = new Set(['textarea', 'richtext', 'list', 'features', 'audio', 'resources']);
+const WIDE = new Set(['textarea', 'richtext', 'list', 'features', 'audio', 'resources', 'counters', 'companions']);
 
 function renderField(f, ctx, cols, tiles = false, sid = null) {
   const span = Math.min(cols, Math.max(1, Number(f.span) || (WIDE.has(f.type) ? cols : 1)));
@@ -309,6 +386,18 @@ function renderField(f, ctx, cols, tiles = false, sid = null) {
     ctx.updaters.push(() => { lbl.textContent = custom()?.label || tr(f.label) || f.key; });
   }
   return wrap;
+}
+
+function shieldIcon() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 100 107');
+  svg.setAttribute('class', 'shield-ico');
+  svg.setAttribute('aria-hidden', 'true');
+  const p = document.createElementNS(ns, 'path');
+  p.setAttribute('d', 'M50 5 C65 13 80 15 95 15 V50 C95 77 76 94 50 102 C24 94 5 77 5 50 V15 C20 15 35 13 50 5 Z');
+  svg.append(p);
+  return svg;
 }
 
 const raw = (f, ctx) => (ctx.values[f.key] === undefined ? defaultValue(f) : ctx.values[f.key]);
@@ -373,7 +462,56 @@ function makeEditable(el, ctx, { key, label: text, signed, auto }) {
   return el;
 }
 
+// Casella che dalle impostazioni diventa un contatore (es. ispirazione): − numero + e un massimo
+// facoltativo, salvato in "<chiave>_max". Prima era vero/falso: "vero" vale 1.
+function checkCounter(f, ctx, wrap) {
+  const maxKey = `${f.key}_max`;
+  const maxOf = () => { const m = Math.floor(Number(ctx.values[maxKey])); return Number.isFinite(m) && m > 0 ? Math.min(99, m) : null; };
+  const valOf = () => { const v = ctx.values[f.key]; const n = v === true ? 1 : Math.floor(Number(v)); return Number.isFinite(n) && n > 0 ? n : 0; };
+  const clamp = (n) => Math.max(0, Math.min(maxOf() ?? 99, Math.floor(Number(n)) || 0));
+  const store = (n) => ctx.set(f.key, n > 0 ? n : undefined);
+  const name = tr(f.label) || f.key;
+  const step = (d) => { const n = clamp(valOf() + d); if (n === valOf()) return false; store(n); draw(); return true; };
+  const minus = holdRepeat(h('button', { type: 'button', class: 'btn sq hold chk-ctr-btn', 'aria-label': tr('Diminuisci {nome}', { nome: name }) }, '−'), () => step(-1));
+  const plus = holdRepeat(h('button', { type: 'button', class: 'btn sq hold chk-ctr-btn', 'aria-label': tr('Aumenta {nome}', { nome: name }) }, '+'), () => step(1));
+  const input = h('input', { type: 'number', inputmode: 'numeric', min: 0, class: 'input chk-ctr-val', 'aria-label': name,
+    onchange: (e) => { store(clamp(e.target.value)); draw(); } });
+  const maxEl = h('span', { class: 'chk-ctr-max' });
+  const box = h('div', { class: 'chk-ctr' });
+  // un tocco sul nome: il massimo (vuoto = senza massimo)
+  const editMax = async () => {
+    const inp = h('input', { class: 'input num', type: 'number', inputmode: 'numeric', min: 1, max: 99, value: maxOf() ?? '', placeholder: '—' });
+    const r = await modal({
+      title: name,
+      body: h('label', { class: 'stack' }, h('span', { class: 'lbl' }, tr('Massimo (facoltativo)')), inp, h('small', { class: 'hint' }, tr('Vuoto: senza massimo.'))),
+      actions: [{ label: tr('Annulla'), value: null }, { label: tr('Salva'), value: 'save', cls: 'primary' }],
+    });
+    if (r !== 'save') return;
+    const m = Math.floor(Number(inp.value));
+    ctx.batch(tr('Massimo'), () => {
+      ctx.set(maxKey, Number.isFinite(m) && m > 0 ? Math.min(99, m) : undefined);
+      if (valOf() > (maxOf() ?? 99)) store(maxOf());
+    });
+    draw();
+  };
+  const draw = () => {
+    const v = valOf();
+    const m = maxOf();
+    if (!isFocused(input)) input.value = v;
+    input.style.setProperty('--d', String(Math.max(1, String(v).length)));
+    maxEl.textContent = m != null ? `/ ${m}` : '';
+  };
+  // semplice: il nome (un tocco cambia il massimo) e, accanto, − numero +
+  box.append(
+    h('button', { type: 'button', class: 'chk-ctr-name', title: tr('Tocca per cambiare il massimo'), onclick: editMax }, name),
+    h('span', { class: 'chk-ctr-row' }, minus, input, maxEl, plus));
+  ctx.updaters.push(draw);
+  wrap.append(box);
+}
+
 const FIELD_RENDERERS = {
+  counters: renderCounters, // contatori liberi (extras.js)
+  companions: renderCompanions, // compagni ed evocazioni (extras.js)
   text(f, ctx, wrap) {
     // con le proposte (es. classi) si mostra il nome tradotto ma si salva quello italiano
     const sugg = Array.isArray(f.suggestions) && f.suggestions.length;
@@ -400,7 +538,9 @@ const FIELD_RENDERERS = {
 
   number(f, ctx, wrap) {
     const input = h('input', { type: 'number', inputmode: 'decimal', step: 'any', class: 'input num', value: raw(f, ctx) ?? '', oninput: (e) => ctx.set(f.key, parseNum(e.target.value)) });
-    wrap.append(h('label', { class: 'stack' }, label(f), h('div', { class: 'row' }, input), subLine(f, ctx)));
+    // shield: il valore dentro uno scudo (es. la classe armatura)
+    const row = h('div', { class: f.shield ? 'row shield-row' : 'row' }, f.shield ? shieldIcon() : null, input);
+    wrap.append(h('label', { class: 'stack' }, label(f), row, subLine(f, ctx)));
   },
 
   stat(f, ctx, wrap) {
@@ -467,6 +607,9 @@ const FIELD_RENDERERS = {
     const maxInput = maxField ? h('input', {
       type: 'number', inputmode: 'numeric', class: 'input res-max-input', 'aria-label': tr('{nome}: massimo', { nome: tr(f.label) }), title: tr('Massimo: tocca per cambiarlo'),
       oninput: (e) => ctx.set(maxField.key, parseNum(e.target.value)),
+      // con un effetto sul massimo (es. PF massimi +5) si vede il totale; toccandolo torna il valore base
+      onfocus: (e) => { if (ctx.getEngine().bonus(maxField.key)) e.target.value = raw(maxField, ctx) ?? ''; },
+      onblur: () => ctx.updaters.forEach((u) => u()),
     }) : null;
     const max = h('span', { class: `res-max${maxInput ? ' res-max-edit' : ''}` });
     const maxText = maxInput ? null : max;
@@ -523,11 +666,13 @@ const FIELD_RENDERERS = {
     bar._redraw = draw;
     ctx.updaters.push(draw);
     wrap.append(h('div', { class: 'stack' }, temp ? h('div', { class: 'res-head' }, label(f), temp) : label(f),
-      h('div', { class: 'res' },
-        holdRepeat(h('button', { type: 'button', class: 'btn sq hold', 'aria-label': tr('Diminuisci') }, '−'), () => step(-1)),
-        input, max,
-        holdRepeat(h('button', { type: 'button', class: 'btn sq hold', 'aria-label': tr('Aumenta') }, '+'), () => step(1)),
-        h('button', { type: 'button', class: 'btn ghost sq small', title: tr('Riporta al massimo'), onclick: () => ctx.set(f.key, undefined) }, '↺')),
+      h('div', { class: 'res' }, ...(() => {
+        const minus = holdRepeat(h('button', { type: 'button', class: 'btn sq hold', 'aria-label': tr('Diminuisci') }, '−'), () => step(-1));
+        const plus = holdRepeat(h('button', { type: 'button', class: 'btn sq hold', 'aria-label': tr('Aumenta') }, '+'), () => step(1));
+        // in evidenza (i PF): − numero / massimo + in un'unica pillola
+        const core = f.emphasis === 'primary' ? [h('div', { class: 'res-pill' }, minus, input, max, plus)] : [minus, input, max, plus];
+        return [...core, h('button', { type: 'button', class: 'btn ghost sq small', title: tr('Riporta al massimo'), onclick: () => ctx.set(f.key, undefined) }, '↺')];
+      })()),
       ctx.print ? bar : dragBar(bar, f, ctx, tempKey ? tempVal : null, tempKey)));
   },
 
@@ -803,6 +948,7 @@ const FIELD_RENDERERS = {
   },
 
   checkbox(f, ctx, wrap) {
+    if (f.counterOption && ctx.options?.[f.counterOption]) { checkCounter(f, ctx, wrap); return; }
     // Interruttore a "carta": tutta l'area è cliccabile e lo stato si vede a colpo d'occhio.
     const input = h('input', { type: 'checkbox', class: 'toggle-input', checked: !!raw(f, ctx), onchange: (e) => ctx.set(f.key, e.target.checked) });
     wrap.append(h('label', { class: 'toggle' }, input,
@@ -886,12 +1032,26 @@ const FIELD_RENDERERS = {
     const head = (text) => h('h4', { class: 'rsc-h' }, text);
     const slotHead = head(tr('Slot incantesimo'));
     const featHead = head(tr('Usi dei privilegi'));
-    box.append(slotHead, slotBox, featHead, featBox);
+    const actHead = head(tr('Azioni disponibili'));
+    const actBox = h('div', { class: 'act' });
+    // contatori liberi del giocatore (frecce, cariche…), sotto gli usi dei privilegi
+    const ctrField = f.counters ? allFields(sys).find((x) => x.key === f.counters && x.type === 'counters') : null;
+    const ctrHead = ctrField ? head(tr('Contatori')) : null;
+    const ctrBox = ctrField ? h('div', { class: 'f f-counters rsc-ctrs' }) : null;
+    if (ctrField) renderCounters(ctrField, ctx, ctrBox);
+    const hasCounters = () => Array.isArray(ctx.values[f.counters]) && ctx.values[f.counters].length > 0;
+    box.append(slotHead, slotBox, featHead, featBox, ctrHead || '', ctrBox || '', actHead, actBox);
     wrap.append(box);
-    // su carta è già nelle altre sezioni; e si può togliere dalle impostazioni della scheda
-    if (ctx.print || ctx.options?.noResources) { ctx.updaters.push(() => { wrap.closest('.sec')?.remove(); }); return; }
+    // su carta è già nelle altre sezioni; e si può togliere dalle impostazioni della scheda.
+    // Restano solo i contatori, se ce ne sono (non sono altrove nella scheda)
+    if (ctx.print || ctx.options?.noResources) {
+      box.replaceChildren(...(ctrField ? [ctrHead, ctrBox] : []));
+      ctx.updaters.push(() => { if (!hasCounters()) wrap.closest('.sec')?.remove(); });
+      return;
+    }
 
     let sig = '';
+    let goTo = () => {};
     ctx.updaters.push(() => {
       const eng = ctx.getEngine();
       // slot visibili: quelli sbloccati (e della seconda classe solo col multiclasse)
@@ -944,7 +1104,7 @@ const FIELD_RENDERERS = {
           return it ? Math.min(e.max, e.k === undefined ? it.usati : (it.contatori[e.k]?.usati ?? 0)) : 0;
         };
         // toccando il nome si va al privilegio nella sua tab (come con la ricerca)
-        const goTo = (e) => {
+        goTo = (e) => {
           const root = wrap.closest('.sheet');
           const find = () => {
             const sec = root?.querySelector(`.sec[data-sec="${sectionOf(e.ff)?.id}"]`);
@@ -965,10 +1125,128 @@ const FIELD_RENDERERS = {
           usesControl({ max: e.max, used: e.used, recharge: e.recharge, label: e.name, getUsed: () => current(e), onChange: (u) => save(e, u) }))));
       }
       featHead.hidden = featBox.hidden = !entries.length;
+      const anyAction = drawActions(eng);
       // niente da mostrare: la sezione sparisce
       const sec = wrap.closest('.sec');
-      if (sec) sec.hidden = !anySlot && !entries.length;
+      if (sec) sec.hidden = !anySlot && !entries.length && !anyAction && !ctrField;
     });
+
+    // ---- azioni disponibili: attacchi, incantesimi preparati e trucchetti, privilegi con "Si usa con".
+    // Solo un promemoria di cosa si può fare: niente tiri né calcoli. Ogni voce si può nascondere.
+    const ACTION_FILTERS = ['Azione', 'Azione bonus', 'Reazione', 'Altro'];
+    const ACTION_SHORT = { 'Azione bonus': 'Bonus' };
+    let filter = '', expanded = false, actSig = '';
+    const SHOWN = 6; // oltre queste, "Mostra tutte"
+    const kindOfTime = (txt) => {
+      const x = String(txt || '').toLowerCase();
+      if (/reazion|reaction/.test(x)) return 'Reazione';
+      if (/bonus/.test(x)) return 'Azione bonus';
+      if (/azion|action/.test(x)) return 'Azione';
+      return 'Altro';
+    };
+    const hiddenList = () => (Array.isArray(ctx.values._azioni_nascoste) ? ctx.values._azioni_nascoste : []);
+    const collectActions = (eng) => {
+      const out = [];
+      const visibleSec = (fld) => { const sec = sectionOf(fld); return (!fld.showIf || eng.visible(fld.showIf)) && (!sec?.showIf || eng.visible(sec.showIf)); };
+      // attacchi
+      const atkField = allFields(sys).find((x) => x.key === 'attacchi');
+      if (atkField && visibleSec(atkField)) {
+        (Array.isArray(ctx.values.attacchi) ? ctx.values.attacchi : []).forEach((r, i) => {
+          const name = String(r?.nome || '').trim();
+          if (!name) return;
+          const sub = [r.colpire, r.danni].map((v) => String(v || '').trim()).filter(Boolean).join(' · ');
+          out.push({ id: `atk:${name.toLowerCase()}`, kind: 'atk', type: 'Azione', name, sub, go: { fld: atkField, i } });
+        });
+      }
+      // incantesimi: solo trucchetti, preparati e "sempre preparati"
+      for (const sf of allFields(sys).filter((x) => x.type === 'list' && /^incantesimi(_\d)?$/.test(x.key))) {
+        if (!visibleSec(sf)) continue;
+        (Array.isArray(ctx.values[sf.key]) ? ctx.values[sf.key] : []).forEach((r) => {
+          const name = String(r?.nome || '').trim();
+          const liv = Number(r?.liv) || 0;
+          if (!name || !(liv === 0 || r.prep || r.sempre)) return;
+          const type = kindOfTime(r.tempo);
+          const lvl = liv === 0 ? tr('Trucchetto') : tr('{n}° livello', { n: liv });
+          const sub = [lvl, type === 'Altro' ? String(r.tempo || '').trim() : '', String(r.gittata || '').trim()].filter(Boolean).join(' · ');
+          out.push({ id: `inc:${name.toLowerCase()}`, kind: 'inc', type, name, sub, go: { fld: sf, liv, name } });
+        });
+      }
+      // privilegi a cui è stato dato un tipo di azione
+      for (const ff of featFields) {
+        if (!visibleSec(ff)) continue;
+        (Array.isArray(ctx.values[ff.key]) ? ctx.values[ff.key] : []).map((x) => normalizeFeature(x)).forEach((it, i) => {
+          const walk = (x, path) => {
+            if (!x.azione) return;
+            const name = x.nome || tr('Senza nome');
+            const sub = x.usi ? [`${Math.max(0, x.usi - x.usati)}/${x.usi}`, x.ricarica ? tr(x.ricarica).toLowerCase() : ''].filter(Boolean).join(' · ') : '';
+            out.push({ id: `feat:${name.toLowerCase()}`, kind: 'feat', type: x.azione, name, sub, go: { feat: { ff, path } } });
+          };
+          walk(it, [i]);
+          it.figli.forEach((ch, j) => walk(ch, [i, j]));
+        });
+      }
+      return out;
+    };
+    // toccando una voce si va nella sua tab (come con la ricerca)
+    const goAction = (e) => {
+      const root = wrap.closest('.sheet');
+      if (!root) return;
+      if (e.go.feat) { goTo(e.go.feat); return; }
+      const sec = root.querySelector(`.sec[data-sec="${sectionOf(e.go.fld)?.id}"]`);
+      if (!sec) return;
+      let el = null;
+      if (e.kind === 'atk') el = sec.querySelectorAll('table.list tbody tr')[e.go.i];
+      else {
+        const groupEl = () => sec.querySelector(`.lgroup[data-group="${e.go.liv}"]`);
+        if (groupEl() && !groupEl().classList.contains('open')) groupEl().querySelector('.lgroup-head')?.click(); // apre il livello
+        el = [...(groupEl() || sec).querySelectorAll('table.list tbody tr')].find((trEl) => (trEl.firstElementChild?.querySelector('input:not([type=checkbox])')?.value || '').trim() === e.go.name);
+      }
+      if (el) reveal(root, { el, name: '', where: '', tab: '' });
+    };
+    const setHidden = (list) => ctx.set('_azioni_nascoste', list.length ? list : undefined);
+    const drawActions = (eng) => {
+      if (ctx.options?.noActions) { actHead.hidden = actBox.hidden = true; return false; }
+      const all = collectActions(eng);
+      const hidden = new Set(hiddenList());
+      const visible = all.filter((e) => !hidden.has(e.id));
+      const hiddenHere = all.filter((e) => hidden.has(e.id));
+      const any = all.length > 0;
+      actHead.hidden = actBox.hidden = !any;
+      if (!any) { actSig = ''; return false; }
+      if (filter && !visible.some((e) => e.type === filter)) filter = '';
+      const next = JSON.stringify([visible.map((e) => [e.id, e.type, e.name, e.sub]), hiddenHere.map((e) => e.id), filter, expanded]);
+      if (next === actSig) return true;
+      actSig = next;
+      const counts = Object.fromEntries(ACTION_FILTERS.map((k) => [k, visible.filter((e) => e.type === k).length]));
+      const chip = (value, label, n) => h('button', { type: 'button', class: 'lib-chip act-chip', 'aria-pressed': String(filter === value), onclick: () => { filter = value; expanded = false; actSig = ''; drawActions(ctx.getEngine()); } },
+        label, h('small', {}, String(n)));
+      const chips = h('div', { class: 'act-chips', role: 'group', 'aria-label': tr('Filtra le azioni') },
+        chip('', tr('Tutte'), visible.length),
+        ...ACTION_FILTERS.filter((k) => counts[k]).map((k) => chip(k, tr(ACTION_SHORT[k] || k), counts[k])));
+      const ICONS = { atk: 'target', inc: 'wand', feat: 'book' };
+      const list = visible.filter((e) => !filter || e.type === filter);
+      const shown = expanded ? list : list.slice(0, SHOWN);
+      const rows = shown.map((e) => h('div', { class: 'act-row' },
+        h('button', { type: 'button', class: 'act-main', title: tr('Vai alla voce'), onclick: () => goAction(e) },
+          h('span', { class: `act-ico ${e.kind}` }, icon(ICONS[e.kind])),
+          h('span', { class: 'act-txt' }, h('strong', {}, e.name),
+            h('small', {}, [filter ? '' : tr(e.type), e.sub].filter(Boolean).join(' · ')))),
+        h('button', { type: 'button', class: 'act-hide', title: tr('Togli da questa sezione'), 'aria-label': tr('Togli {nome} da questa sezione', { nome: e.name }),
+          onclick: () => { setHidden([...hiddenList(), e.id]); toast(tr('{nome} tolto dalle azioni disponibili', { nome: e.name })); } }, icon('x'))));
+      const more = list.length > SHOWN ? h('button', { type: 'button', class: 'act-more', onclick: () => { expanded = !expanded; actSig = ''; drawActions(ctx.getEngine()); } },
+        expanded ? tr('Mostra meno') : tr('Mostra tutte ({n})', { n: list.length })) : null;
+      // le voci tolte si possono rimettere
+      const restore = hiddenHere.length ? h('button', { type: 'button', class: 'act-more', onclick: async () => {
+        const back = await pickHiddenActions(hiddenHere);
+        if (back?.length) setHidden(hiddenList().filter((id) => !back.includes(id)));
+      } }, tr(hiddenHere.length === 1 ? '1 voce tolta: rimetti' : '{n} voci tolte: rimetti', { n: hiddenHere.length })) : null;
+      actBox.replaceChildren(...[
+        visible.length ? chips : null,
+        visible.length ? h('div', { class: 'act-list' }, rows) : h('p', { class: 'muted small act-empty' }, tr('Hai tolto tutte le azioni da questa sezione.')),
+        more || restore ? h('div', { class: 'act-foot' }, more, restore) : null,
+      ].filter(Boolean));
+      return true;
+    };
   },
 
   features(f, ctx, wrap) {
@@ -1360,7 +1638,7 @@ const FIELD_RENDERERS = {
         const open = isOpen(g, list.length);
         const count = h('small', { class: 'lgroup-count' }, countText(g, list));
         countEls.set(g.value, count);
-        return h('div', { class: `lgroup${open ? ' open' : ''}${list.length ? '' : ' empty-group'}` },
+        return h('div', { class: `lgroup${open ? ' open' : ''}${list.length ? '' : ' empty-group'}`, dataset: { group: String(g.value) } },
           h('button', { type: 'button', class: 'lgroup-head', 'aria-expanded': String(open), onclick: () => { setOpen(g.value, !open); rebuild(); } },
             icon('down'), h('span', {}, tr(g.label)), count),
           open ? h('div', { class: 'lgroup-body' },
@@ -1470,11 +1748,15 @@ async function editNotebookTab(it, isNew = false) {
   return { nome: nome.value.trim() || tr('Senza nome'), testo: it.testo, usi: 0, usati: 0, ricarica: '', contatori: [] };
 }
 
-async function editFeature(it, { child = false, isNew = false, simple = false } = {}) {
-  const nome = h('input', { class: 'input', type: 'text', value: it.nome, placeholder: simple ? tr('es. Sessione 4 · La cripta') : child ? tr('es. Metamagia') : tr('es. Sorgente di Magia') });
-  const testo = autoGrow(h('textarea', { class: 'input note-area', rows: 8, value: it.testo, placeholder: simple ? tr('Cosa è successo…') : tr('Descrizione…') }), 8);
+// ph: testi d'esempio diversi (es. per le voci dei compagni): { name, text }
+export async function editFeature(it, { child = false, isNew = false, simple = false, ph = null } = {}) {
+  const nome = h('input', { class: 'input', type: 'text', value: it.nome, placeholder: ph?.name || (simple ? tr('es. Sessione 4 · La cripta') : child ? tr('es. Metamagia') : tr('es. Sorgente di Magia')) });
+  const testo = richEditor({ value: it.testo, rows: 8, placeholder: ph?.text || (simple ? tr('Cosa è successo…') : tr('Descrizione…')) });
   const usi = h('input', { class: 'input num', type: 'number', min: 0, max: MAX_USES, inputmode: 'numeric', value: it.usi || '', placeholder: '0' });
   const ricarica = rechargeSelect(it.ricarica);
+  // con cosa si usa: lo mostra la sezione "Azioni disponibili" (vuoto = non è un'azione)
+  const azione = h('select', { class: 'input' }, ACTION_TYPES.map((o) => h('option', { value: o }, o ? tr(o) : tr('Non è un\'azione'))));
+  azione.value = it.azione || '';
   const field = (text, el, hint) => h('label', { class: 'stack' }, h('span', { class: 'lbl' }, text), el, hint ? h('small', { class: 'hint' }, hint) : null);
 
   // tabella dei contatori (es. Punti Stregoneria)
@@ -1498,11 +1780,11 @@ async function editFeature(it, { child = false, isNew = false, simple = false } 
     wide: true,
     body: h('div', { class: 'stack gap' },
       field(simple ? tr('Titolo') : tr('Nome'), nome),
-      h('div', { class: 'stack' }, h('span', { class: 'lbl' }, simple ? tr('Testo') : tr('Descrizione')), testo,
-        h('div', { class: 'rt-actions start' }, tableButton(testo), imageButton(testo)), h('small', { class: 'hint' }, FORMAT_HINT)),
+      h('div', { class: 'stack' }, h('span', { class: 'lbl' }, simple ? tr('Testo') : tr('Descrizione')), testo.el),
       simple ? null : h('div', { class: 'feat-form-row' },
         field(tr('Usi del privilegio (0 = nessuno)'), usi),
-        field(tr('Si recupera con'), ricarica)),
+        field(tr('Si recupera con'), ricarica),
+        field(tr('Si usa con'), azione)),
       simple ? null : h('div', { class: 'stack' },
         h('span', { class: 'lbl' }, tr('Contatori')),
         h('small', { class: 'hint' }, tr('Risorse con un proprio massimo, mostrate come tabella dentro il privilegio (es. Punti Stregoneria). Il massimo può essere una formula come @livello.')),
@@ -1521,9 +1803,27 @@ async function editFeature(it, { child = false, isNew = false, simple = false } 
   if (r !== 'save') return null;
   const n = Math.max(0, Math.min(MAX_USES, Math.floor(Number(usi.value) || 0)));
   return {
-    nome: nome.value.trim() || tr('Senza nome'), testo: testo.value, usi: n, usati: Math.min(it.usati, n), ricarica: ricarica.value,
+    nome: nome.value.trim() || tr('Senza nome'), testo: testo.value, usi: n, usati: Math.min(it.usati, n), ricarica: ricarica.value, azione: simple ? '' : azione.value,
     contatori: rows.filter((c) => c.nome.trim() || c.max).map((c) => normalizeCounter({ ...c, nome: c.nome.trim() || tr('Contatore') })),
   };
+}
+
+// Azioni tolte dalla sezione "Azioni disponibili": si scelgono quelle da rimettere. Restituisce gli id scelti.
+async function pickHiddenActions(entries) {
+  const chosen = new Set();
+  const ICONS = { atk: 'target', inc: 'wand', feat: 'book' };
+  const rows = entries.map((e) => {
+    const box = h('input', { type: 'checkbox', class: 'act-pick-box', onchange: (ev) => { if (ev.target.checked) chosen.add(e.id); else chosen.delete(e.id); } });
+    return h('label', { class: 'act-pick' }, box,
+      h('span', { class: `act-ico ${e.kind}` }, icon(ICONS[e.kind])),
+      h('span', { class: 'act-txt' }, h('strong', {}, e.name), h('small', {}, tr(e.type))));
+  });
+  const r = await modal({
+    title: tr('Rimetti nelle azioni disponibili'), outside: true,
+    body: h('div', { class: 'stack' }, h('p', { class: 'muted small' }, tr('Scegli le voci da mostrare di nuovo.')), h('div', { class: 'act-pick-list' }, rows)),
+    actions: [{ label: tr('Annulla'), value: null }, { label: tr('Rimetti'), value: 'ok', cls: 'primary' }],
+  });
+  return r === 'ok' ? [...chosen] : null;
 }
 
 function rechargeSelect(value) {
@@ -1784,88 +2084,29 @@ function skullIcon() {
   return skull;
 }
 
-// Pulsante "Aggiungi immagine" per una textarea di testo formattato: sceglie un
-// file, lo riduce, lo salva e inserisce la riga dell'immagine dove c'è il cursore.
 /** Testo formattato che si legge impaginato e si modifica con un tocco: [vista, editor]. */
 function inlineRichText({ get, set, placeholder, rows = 3, label: name = '' }) {
   const view = h('div', { class: 'rt-view', tabindex: '0', role: 'button', 'aria-label': tr('Modifica {nome}', { nome: name }), style: { minHeight: `${1.6 * rows + 1.3}em` } });
-  const ta = autoGrow(h('textarea', { class: 'input rt-input', placeholder: placeholder || tr('Scrivi qui…'), oninput: (e) => set(e.target.value) }), Math.max(rows, 4));
-  const editor = h('div', { class: 'rt-editor', hidden: true });
   const onImageSize = (id, pct) => { set(setImageSize(get(), id, pct)); drawView(); };
   const onTableEdit = (n, table) => { set(replaceTable(get(), n, table)); drawView(); };
   const drawView = () => view.replaceChildren(...(get().trim()
     ? richText(get(), { onImageSize, onTableEdit })
     : [h('span', { class: 'rt-empty' }, placeholder || tr('Tocca per scrivere…'))]));
+  let picking = false; // mentre è aperta una finestra (tabella, immagine, collegamento) l'editor non si chiude
+  const done = h('button', { type: 'button', class: 'btn small primary', onclick: () => close() }, tr('Fatto'));
+  const ed = richEditor({ placeholder: placeholder || tr('Scrivi qui…'), rows, onInput: (v) => set(v), onBusy: (on) => { picking = on; }, extra: done });
+  const editor = h('div', { class: 'rt-editor', hidden: true }, ed.el);
   const open = () => {
-    ta.value = get();
+    ed.setValue(get());
     view.hidden = true;
     editor.hidden = false;
-    ta.fit();
-    ta.focus();
-    ta.setSelectionRange(ta.value.length, ta.value.length);
+    ed.focus(true);
   };
   const close = () => { editor.hidden = true; view.hidden = false; drawView(); };
   view.addEventListener('click', (e) => { if (!e.target.closest('a')) open(); });
   view.addEventListener('keydown', (e) => { if (e.target === view && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(); } });
-  let picking = false; // mentre si sceglie un'immagine l'editor non si chiude
   editor.addEventListener('focusout', (e) => { if (!picking && !editor.contains(e.relatedTarget)) close(); });
-  ta.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } });
-  const setPicking = (on) => { picking = on; };
-  editor.append(ta,
-    h('div', { class: 'rt-actions' }, tableButton(ta, setPicking), imageButton(ta, setPicking), h('button', { type: 'button', class: 'btn small primary', onclick: close }, tr('Fatto'))));
+  editor.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } });
   drawView();
   return [view, editor];
-}
-
-/** Inserisce un blocco (immagine, tabella) su righe proprie, nel punto `at` della textarea. */
-function insertBlock(ta, at, block) {
-  const before = ta.value.slice(0, at[0]);
-  const after = ta.value.slice(at[1]);
-  const pre = before && !before.endsWith('\n') ? '\n' : '';
-  const post = after.startsWith('\n') ? '' : '\n';
-  ta.value = `${before}${pre}${block}${post}${after}`;
-  const caret = (before + pre + block + post).length;
-  ta.focus();
-  ta.setSelectionRange(caret, caret);
-  ta.dispatchEvent(new Event('input', { bubbles: true }));
-}
-
-function tableButton(ta, setPicking = () => {}) {
-  return h('button', {
-    type: 'button', class: 'btn small ghost',
-    onmousedown: (e) => e.preventDefault(),
-    onclick: async () => {
-      const at = [ta.selectionStart ?? ta.value.length, ta.selectionEnd ?? ta.value.length];
-      setPicking(true);
-      try {
-        const t = await editTableDialog();
-        if (t) insertBlock(ta, at, tableToText(t));
-      } finally {
-        setPicking(false);
-        if (!isFocused(ta)) ta.focus();
-      }
-    },
-  }, h('span', { 'aria-hidden': 'true' }, '▦'), h('span', {}, tr('Tabella')));
-}
-
-function imageButton(ta, setPicking = () => {}) {
-  return h('button', {
-    type: 'button', class: 'btn small ghost',
-    onmousedown: (e) => e.preventDefault(),
-    onclick: async () => {
-      const at = [ta.selectionStart ?? ta.value.length, ta.selectionEnd ?? ta.value.length];
-      setPicking(true);
-      try {
-        const file = await pickFile('image/*');
-        if (!file) return;
-        insertBlock(ta, at, await addImageFromFile(file));
-        toast(tr('Immagine aggiunta: tra le [ ] puoi scrivere una didascalia'), 'ok', 3500);
-      } catch (e) {
-        toast(tr('Immagine non aggiunta: {err}', { err: e.message }), 'error', 5000);
-      } finally {
-        setPicking(false);
-        if (!isFocused(ta)) ta.focus();
-      }
-    },
-  }, icon('upload'), h('span', {}, tr('Aggiungi immagine')));
 }

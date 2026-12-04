@@ -666,6 +666,47 @@ test('effetti a tempo: durate e fine turno', async () => {
   assert.equal(passRounds([{ id: 'b', name: 'Ira', rounds: 10 }], 600).left.length, 0); // riposo breve
 });
 
+test('effetti: durate, riposi e modifiche alle statistiche', async () => {
+  const { effectList, passRounds, afterRest, fmtDuration, modsSummary } = await import('../js/effects.js');
+  const list = [
+    { id: 'a', name: 'Benedizione', rounds: 10 }, // vecchio effetto a tempo: durata in round
+    { id: 'b', name: 'Ispirazione bardica', durata: 'breve', testo: '+1d6 a un tiro' },
+    { id: 'c', name: 'Scudo della fede', durata: 'lungo', mods: [{ key: 'ca', val: 2 }] },
+    { id: 'd', name: 'Anello', durata: 'sempre', mods: [{ key: 'for', val: 2 }, { key: 'bad key', val: 3 }, { key: 'des', val: 0 }] },
+    { id: 'e', name: 'Finito', durata: 'round', rounds: 0 },
+  ];
+  assert.deepEqual(effectList({ _effetti: list }).map((e) => e.id), ['a', 'b', 'c', 'd']);
+  const live = effectList({ _effetti: list });
+  assert.deepEqual(passRounds(live, 1).left.map((e) => e.id), ['a', 'b', 'c', 'd']); // solo i round scalano
+  assert.equal(passRounds(live, 1).left[0].rounds, 9);
+  assert.deepEqual(afterRest(live, 'breve').map((e) => e.id), ['c', 'd']);
+  assert.deepEqual(afterRest(live, 'lungo').map((e) => e.id), ['d']);
+  assert.equal(fmtDuration(live[0]), '10 round');
+  assert.equal(fmtDuration(live[3]), 'attivo');
+
+  const sys = BUILTIN_SYSTEMS.find((s) => s.id === 'dnd5e');
+  const base = { for: 14, ca: 15 };
+  const e0 = new Engine(sys, base);
+  const e1 = new Engine(sys, { ...base, _effetti: list });
+  const f = (k) => e1.fields.get(k);
+  assert.equal(e1.value(f('ca')), e0.value(f('ca')) + 2); // +2 alla CA
+  assert.equal(e1.value(f('for')), 16); // il punteggio cambia…
+  assert.equal(e1.mod(f('for')), 3); // …e con lui il modificatore
+  assert.equal(e1.value(f('atletica')), e0.value(f('atletica')) + 1); // e le abilità che ne dipendono
+  assert.deepEqual(e1.bonusInfo('ca'), [{ id: 'c', name: 'Scudo della fede', val: 2 }]);
+  assert.equal(e1.bonus('des'), 0); // le modifiche a zero e le chiavi non valide non contano
+  assert.equal(modsSummary(list[3], sys), 'Forza +2');
+  // si scelgono solo le statistiche utili al tavolo
+  const { moddableGroups } = await import('../js/effects.js');
+  const keys = (s) => moddableGroups(s).flatMap((g) => g.fields.map((x) => x.key));
+  for (const s of BUILTIN_SYSTEMS) {
+    const k = keys(s);
+    assert.ok(k.length > 10, s.id);
+    for (const no of ['livello', 'px', 'mo', 'comp', 'rango', 'eddies', 'pm']) assert.ok(!k.includes(no), `${s.id}: ${no}`);
+  }
+  assert.ok(keys(sys).includes('pf_max') && keys(sys).includes('ca') && keys(sys).includes('ts_sag'));
+});
+
 test('personaggio nuovo lasciato vuoto: riconosciuto come intatto', async () => {
   const { isUntouched } = await import('../js/engine.js');
   const fresh = { name: 'Nuovo personaggio', values: JSON.stringify({ multiclasse: true }) };
@@ -752,4 +793,17 @@ test('Cyberpunk RED: barra di partita senza le regole di D&D', async () => {
   assert.equal(manualConditions('dnd5e').length, 14);
   // lo stato di salute arriva dal campo calcolato
   assert.equal(new Engine(cpr, { cor: 6, vol: 6, pf: 10 }).resolve('condizione'), 'Gravemente ferito');
+});
+
+test('collegamenti nei testi: lettura e scrittura di [[Nome]]', async () => {
+  const { parseLink, linkText, stripLinks, LINK_SPLIT } = await import('../js/links.js');
+  assert.deepEqual(parseLink('Sensi'), { label: 'Sensi', target: 'Sensi' });
+  assert.deepEqual(parseLink('il drago | Pseudo Drago'), { label: 'il drago', target: 'Pseudo Drago' });
+  assert.deepEqual(parseLink('|Sensi'), { label: 'Sensi', target: 'Sensi' });
+  assert.equal(linkText('Palla di fuoco'), '[[Palla di fuoco]]');
+  assert.equal(linkText('Palla di fuoco', 'la palla'), '[[la palla|Palla di fuoco]]');
+  assert.equal(linkText('Sensi', 'Sensi'), '[[Sensi]]');
+  assert.equal(stripLinks('Vedi [[Sensi]] e [[il drago|Pseudo Drago]].'), 'Vedi Sensi e il drago.');
+  assert.deepEqual('a [[b]] c'.split(LINK_SPLIT), ['a ', '[[b]]', ' c']);
+  assert.equal(stripLinks('[[non chiuso] e [vuoto]'), '[[non chiuso] e [vuoto]'); // niente collegamenti a metà
 });

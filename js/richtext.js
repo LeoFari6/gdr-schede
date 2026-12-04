@@ -4,13 +4,16 @@
 //   riga "![didascalia](img:ID)" = immagine (salvata a parte, vedi images.js);
 //   "![didascalia](img:ID 50%)" = immagine larga metà del testo
 //   righe "| a | b |" = tabella (con una riga "|---|---|" sotto la prima, quella è l'intestazione)
+//   [[Nome]] o [[testo|Nome]] = collegamento: un tocco porta a "Nome" nella scheda (come la ricerca)
 // Il testo resta semplice (si salva così com'è); qui lo si disegna senza innerHTML.
-import { h, modal, confirmDialog, uiDoc } from './ui.js';
+import { h, icon, modal, confirmDialog, uiDoc } from './ui.js';
 import { t as tr } from './i18n.js';
 import { IMG_LINE, IMG_MIN, cachedImageUrl, imageUrl } from './images.js';
 import { TABLE_LINE, SEP_LINE, splitRow, parseTable, tableToText, MAX_TABLE_ROWS, MAX_TABLE_COLS } from './tables.js';
+import { LINK_SPLIT, LINK_ONE, parseLink, stripLinks } from './links.js';
 
 export { parseTable, tableToText, replaceTable } from './tables.js';
+export { linkText } from './links.js';
 
 /**
  * opts.onImageSize(id, pct): se c'è, sulle immagini compare il pulsante per cambiarne la
@@ -19,9 +22,16 @@ export { parseTable, tableToText, replaceTable } from './tables.js';
  * (n = quale tabella del testo, testo = la nuova tabella, '' = eliminata).
  */
 export function richText(text, opts = {}) {
-  const italic = (s) => s.split(/(\*[^*\s][^*]*\*)/).map((p) => (/^\*[^*\s][^*]*\*$/.test(p) ? h('em', {}, p.slice(1, -1)) : p));
+  // collegamenti [[Nome]] / [[testo|Nome]]: il tocco lo gestisce la scheda (vedi renderSheet)
+  const links = (s) => s.split(LINK_SPLIT).map((p) => {
+    const m = LINK_ONE.exec(p);
+    if (!m) return p;
+    const { label, target } = parseLink(m[1]);
+    return h('a', { class: 'rt-link', href: '#', dataset: { target }, title: tr('Vai a «{nome}» nella scheda', { nome: target }) }, label);
+  });
+  const italic = (s) => s.split(/(\*[^*\s][^*]*\*)/).flatMap((p) => (/^\*[^*\s][^*]*\*$/.test(p) ? [h('em', {}, links(p.slice(1, -1)))] : links(p)));
   const inline = (s) => s.split(/(\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*)/).flatMap((p) => {
-    if (/^\*\*\*[^*]+\*\*\*$/.test(p)) return [h('strong', {}, h('em', {}, p.slice(3, -3)))];
+    if (/^\*\*\*[^*]+\*\*\*$/.test(p)) return [h('strong', {}, h('em', {}, links(p.slice(3, -3))))];
     if (/^\*\*[^*]+\*\*$/.test(p)) return [h('strong', {}, italic(p.slice(2, -2)))];
     return italic(p);
   });
@@ -81,44 +91,60 @@ function tableBlock({ header, rows }, inline, n, onEdit) {
 export async function editTableDialog(table) {
   const isNew = !table;
   const t = table ? { header: table.header, rows: table.rows.map((r) => [...r]) } : { header: true, rows: [['', '', ''], ['', '', '']] };
+  // la griglia somiglia alla tabella vera: si scrive nelle celle, "+" a destra e sotto aggiunge,
+  // la ✕ di riga e colonna compare solo per la cella in cui si sta scrivendo
   const grid = h('div', { class: 'tbl-grid' });
-  const headerBox = h('input', { type: 'checkbox', checked: t.header, onchange: (e) => { t.header = e.target.checked; draw(); } });
   const cols = () => t.rows[0]?.length || 0;
-  const addRow = h('button', { type: 'button', class: 'btn small', onclick: () => {
-    if (t.rows.length >= MAX_TABLE_ROWS) return;
-    t.rows.push(Array(cols()).fill('')); draw(); const all = grid.querySelectorAll('input'); all[all.length - cols()]?.focus();
-  } }, tr('+ Riga'));
-  const addCol = h('button', { type: 'button', class: 'btn small', onclick: () => {
-    if (cols() >= MAX_TABLE_COLS) return;
-    t.rows.forEach((row) => row.push('')); draw();
-  } }, tr('+ Colonna'));
-  const size = h('span', { class: 'tbl-size' });
-  const del = (label, fn, disabled) => h('button', { type: 'button', class: 'btn ghost sq small danger', title: label, 'aria-label': label, disabled, onclick: () => { fn(); draw(); } }, '✕');
-  const draw = () => {
+  let active = { r: 0, c: 0 };
+  const cell = (r, c) => grid.querySelector(`input[data-r="${r}"][data-c="${c}"]`);
+  const mark = () => {
+    grid.querySelectorAll('[data-del-r]').forEach((b) => b.classList.toggle('on', Number(b.dataset.delR) === active.r));
+    grid.querySelectorAll('[data-del-c]').forEach((b) => b.classList.toggle('on', Number(b.dataset.delC) === active.c));
+  };
+  const headToggle = h('button', { type: 'button', class: 'tbl-head-toggle', 'aria-pressed': String(t.header),
+    onclick: () => { t.header = !t.header; headToggle.setAttribute('aria-pressed', String(t.header)); draw(); } },
+  icon('check'), h('span', {}, tr('Prima riga come intestazione')));
+  const del = (label, attr, i, fn, disabled) => h('button', { type: 'button', class: 'tbl-del', title: label, 'aria-label': label, disabled, dataset: { [attr]: String(i) },
+    onmousedown: (e) => e.preventDefault(),
+    onclick: () => { fn(); draw(); } }, icon('x'));
+  const draw = (focus = null) => {
     const n = cols();
+    const m = t.rows.length;
+    active = { r: Math.min(active.r, m - 1), c: Math.min(active.c, n - 1) };
     grid.style.setProperty('--tbl-cols', String(n));
-    addRow.disabled = t.rows.length >= MAX_TABLE_ROWS;
-    addCol.disabled = n >= MAX_TABLE_COLS;
-    size.textContent = tr('{r}/{rmax} righe · {c}/{cmax} colonne', { r: t.rows.length, rmax: MAX_TABLE_ROWS, c: n, cmax: MAX_TABLE_COLS });
+    grid.style.setProperty('--tbl-rows', String(m));
+    const full = { r: m >= MAX_TABLE_ROWS, c: n >= MAX_TABLE_COLS };
     grid.replaceChildren(
       h('span', {}),
-      ...Array.from({ length: n }, (_, c) => h('div', { class: 'tbl-col-tools' }, del(tr('Elimina colonna'), () => t.rows.forEach((r) => r.splice(c, 1)), n <= 1))),
-      ...t.rows.flatMap((r, i) => [
-        del(tr('Elimina riga'), () => t.rows.splice(i, 1), t.rows.length <= 1),
-        ...r.map((c, j) => h('input', { class: `input${t.header && i === 0 ? ' tbl-head' : ''}`, value: c, 'aria-label': tr('Riga {r}, colonna {c}', { r: i + 1, c: j + 1 }),
-          placeholder: t.header && i === 0 ? tr('Titolo') : '', oninput: (e) => { r[j] = e.target.value; } })),
-      ]));
+      ...Array.from({ length: n }, (_, c) => del(tr('Elimina colonna {n}', { n: c + 1 }), 'delC', c, () => t.rows.forEach((r) => r.splice(c, 1)), n <= 1)),
+      h('span', {}),
+      ...t.rows.flatMap((row, i) => [
+        del(tr('Elimina riga {n}', { n: i + 1 }), 'delR', i, () => t.rows.splice(i, 1), m <= 1),
+        ...row.map((v, j) => h('input', {
+          class: `tbl-cell${t.header && i === 0 ? ' tbl-head' : ''}${i === 0 ? ' top' : ''}${i === m - 1 ? ' bottom' : ''}${j === 0 ? ' left' : ''}${j === n - 1 ? ' right' : ''}`,
+          value: v, dataset: { r: String(i), c: String(j) }, 'aria-label': tr('Riga {r}, colonna {c}', { r: i + 1, c: j + 1 }),
+          placeholder: t.header && i === 0 ? tr('Titolo') : '',
+          oninput: (e) => { row[j] = e.target.value; },
+          onfocus: () => { active = { r: i, c: j }; mark(); },
+        })),
+        i === 0 ? h('button', { type: 'button', class: 'tbl-add tbl-add-col', disabled: full.c,
+          title: full.c ? tr('Massimo {n} colonne', { n: MAX_TABLE_COLS }) : tr('Aggiungi colonna'), 'aria-label': tr('Aggiungi colonna'),
+          onclick: () => { t.rows.forEach((r) => r.push('')); draw({ r: 0, c: n }); } }, icon('plus')) : null,
+      ].filter(Boolean)),
+      h('span', {}),
+      h('button', { type: 'button', class: 'tbl-add tbl-add-row', disabled: full.r,
+        title: full.r ? tr('Massimo {n} righe', { n: MAX_TABLE_ROWS }) : tr('Aggiungi riga'),
+        onclick: () => { t.rows.push(Array(n).fill('')); draw({ r: m, c: 0 }); } }, icon('plus'), h('span', {}, tr('Riga'))));
+    mark();
+    if (focus) cell(focus.r, focus.c)?.focus();
   };
   draw();
   const r = await modal({
     title: isNew ? tr('Nuova tabella') : tr('Modifica tabella'),
     wide: true,
     body: h('div', { class: 'stack gap' },
-      h('label', { class: 'tbl-check' }, headerBox, h('span', {}, tr('La prima riga è l\'intestazione'))),
-      h('div', { class: 'tbl-scroll' }, grid),
-      h('div', { class: 'tbl-tools' },
-        addRow, addCol, size),
-      h('small', { class: 'hint' }, tr('Nelle celle puoi usare **grassetto** e *corsivo*.'))),
+      headToggle,
+      h('div', { class: 'tbl-scroll' }, grid)),
     actions: [
       isNew ? null : { label: tr('Elimina'), value: 'delete', cls: 'danger' },
       { label: tr('Annulla'), value: null },
@@ -134,12 +160,13 @@ export async function editTableDialog(table) {
   return { header: t.header, rows };
 }
 
-export const FORMAT_HINT = tr('Formattazione: **grassetto**, *corsivo*, ***entrambi***; righe che iniziano con "- " = elenco, "# " = titolo; "---" = linea di separazione; "Tabella" inserisce una tabella.');
+
 
 /** Testo senza formattazione, su una riga (per le anteprime). */
 export function plainText(text) {
   return String(text ?? '').split('\n')
     .map((l) => (IMG_LINE.test(l) ? '🖼' : SEP_LINE.test(l) ? '' : TABLE_LINE.test(l) ? splitRow(l).filter(Boolean).join(' ') : l))
+    .map(stripLinks) // dei collegamenti resta il testo
     .map((l) => l.replace(/^\s*(#{1,3}|[-•*])\s+/, '').replace(/^\s*(-{3,}|_{3,}|\*{3,})\s*$/, '').replace(/\*+/g, '').trim())
     .filter(Boolean).join(' · ');
 }

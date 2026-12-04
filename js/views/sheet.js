@@ -5,7 +5,7 @@ import { interpolate } from '../formula.js';
 import { renderSheet, compactSystem } from '../sheet-render.js';
 import { applyAccent, pickAccent } from '../theme.js';
 import { applyBackground } from '../backgrounds.js';
-import { openSheetSearch } from '../search.js';
+import { openSheetSearch, reveal } from '../search.js';
 import { openSpellList } from './spell-list.js';
 import { withImages } from '../images.js';
 import { openImageViewer } from '../richtext.js';
@@ -14,7 +14,7 @@ import { statusBar, concentrationCheck, closeConcentrationCheck } from '../statu
 import { openConditionList } from '../conditions.js';
 import { runLevelUp, runLevelDown } from '../levelup.js';
 import { showRestRecap, askHitDice } from '../rest.js';
-import { effectList, passRounds } from '../effects.js';
+import { effectList, afterRest } from '../effects.js';
 import { keepAwake, isPhone, shareJSON, pipSupported } from '../device.js';
 import { generalDraft, generalRows, saveGeneral, characterRows, toggleFieldsOf, actionButton, SETTINGS_ACTIONS } from '../settings.js';
 
@@ -74,9 +74,14 @@ const LOCK_FREE = [
   '.f-resource', '.f-dots', '.f-deathsaves', '.f-hitdice', '.f-resources', '.f-checkbox', // PF, slot, tiri morte, dadi vita, risorse, ispirazione
   '.sec[data-sec="monete"]', 'td[data-label="Qtà"]', // monete e quantità degli oggetti
   '.feat-toggle', '.uses-btn', '.cast-btn', '.note-btn', // aprire i privilegi, usi, lancio, note
+  '.ctr-row', '.comp-toggle', '.comp-pf', // contatori liberi, aprire i compagni e i loro PF
+  '.rt-link', // collegamenti nei testi
+  '.eff-tag', // etichetta di una statistica cambiata da effetti: apre l'effetto
   '.sec-head', '.lgroup-head', '.tabs', '.status-bar', '.pip-bar', // navigazione e barra di partita
 ].join(', ');
-const isLocked = (el) => !!el?.closest?.('.sheet') && !el.closest(LOCK_FREE);
+// dentro le parti libere, restano bloccati i pulsanti che modificano la scheda (es. creare o rinominare un contatore)
+const LOCK_ALWAYS = '.ctr-name, .ctr-add';
+const isLocked = (el) => !!el?.closest?.('.sheet') && (!el.closest(LOCK_FREE) || !!el.closest(LOCK_ALWAYS));
 function guardLock(root) {
   let hint = 0;
   const say = () => { if (Date.now() - hint > 4000) { hint = Date.now(); toast(t('Scheda bloccata: tocca il lucchetto in alto per modificarla')); } };
@@ -244,7 +249,7 @@ export function renderCharacter(root, id) {
     }
   };
   const fieldsByKey = new Map(allFields(sys).map((f) => [f.key, f]));
-  const SPECIAL = { _condizioni: 'Condizioni', _indebolimento: 'Indebolimento', _concentrazione: 'Concentrazione', _effetti: 'Effetti a tempo' };
+  const SPECIAL = { _condizioni: 'Condizioni', _indebolimento: 'Indebolimento', _concentrazione: 'Concentrazione', _effetti: 'Effetti' };
   const labelOf = (key) => {
     if (SPECIAL[key]) return t(SPECIAL[key]);
     const f = fieldsByKey.get(key);
@@ -320,13 +325,15 @@ export function renderCharacter(root, id) {
   };
 
   // una modifica fatta nella scheda (o nella finestra mobile)
+  // forme selvatiche: quella assunta compare nella barra in alto, con la sua foto
+  const formField = (sys.sections || []).flatMap((s) => s.fields || []).find((f) => f.type === 'companions' && f.variant === 'forms');
   const handleChange = (key, v) => {
     store.setValue(c.id, key, v);
     const before = { ...us.shadow };
     track(key);
     if (key === portraitField?.key) drawPortrait();
     // es. concentrazione da un incantesimo lanciato; in Cyberpunk RED salute e ferite dipendono da PF e tabella
-    if (status && (key.startsWith('_') || sys.status.health || sys.status.injuries)) status.update();
+    if (status && (key.startsWith('_') || key === formField?.key || sys.status.health || sys.status.injuries)) status.update();
     watchDamage(key, before);
     if (sys.status) watchKO(key, before);
   };
@@ -339,6 +346,7 @@ export function renderCharacter(root, id) {
     onTab: (name) => lastTab.set(c.id, name),
     batch,
     onChange: (key, v) => { handleChange(key, v); others(); },
+    onEffect: (ids) => status?.openEffect(ids), // tocco su una statistica cambiata: si apre l'effetto
   });
 
   // condizioni e concentrazione in cima alla scheda
@@ -359,7 +367,14 @@ export function renderCharacter(root, id) {
     const rows = store.character(c.id)?.values?.[inj.key];
     return Array.isArray(rows) ? rows.filter((x) => String(x?.[inj.name] || '').trim()).map((x) => ({ name: x[inj.name], effect: x[inj.effect] || '' })) : [];
   };
-  const statusConfig = () => ({
+  // un tocco sulla pillola della forma assunta porta alla sua mini-scheda (aperta), in quella scheda
+  const showForm = (root) => {
+    let card = root?.querySelector('.comp.active');
+    if (!card) return;
+    if (!card.classList.contains('open')) { card.querySelector('.comp-toggle')?.click(); card = root.querySelector('.comp.active'); }
+    if (card) reveal(root, { el: card });
+  };
+  const statusConfig = (getRoot = () => sheet.el) => ({
     values: () => store.character(c.id).values,
     spells: () => Object.entries(store.character(c.id).values).filter(([k, v]) => k.startsWith('incantesimi') && Array.isArray(v)).flatMap(([, v]) => v),
     effects: () => !!store.character(c.id)?.options?.effects,
@@ -369,7 +384,11 @@ export function renderCharacter(root, id) {
     health: sys.status.health ? healthNow : null,
     injuries: sys.status.injuries ? injuriesNow : null,
     sysId: sys.id, // condizioni dell'elenco di questa scheda
-    set: (key, v) => { apply(key, v); updateStatus(); },
+    system: sys, // statistiche che gli effetti possono cambiare
+    formKey: formField && store.character(c.id)?.options?.wildShapes ? formField.key : null,
+    onForm: () => showForm(getRoot()),
+    // gli effetti cambiano le statistiche; la forma tolta dalla barra si toglie anche dalla sua mini-scheda
+    set: (key, v) => { apply(key, v); updateStatus(); if (key === '_effetti' || key === formField?.key) sheet.refresh(); },
   });
   const status = sys.status ? statusBar({ ...statusConfig(), split: true }) : null; // attivi sopra, pulsanti sotto
   statusNow = { apply, update: updateStatus };
@@ -402,7 +421,7 @@ export function renderCharacter(root, id) {
       batch,
       onChange: (key, v) => { handleChange(key, v); sheet.refresh(); status?.update(); pip?.view?.status?.update(); },
     });
-    const pipStatus = sys.status ? statusBar(statusConfig()) : null;
+    const pipStatus = sys.status ? statusBar(statusConfig(() => compact.el)) : null;
     // niente intestazione (più spazio): in alto solo condizioni e concentrazione (Annulla resta su Ctrl/Cmd+Z)
     const bar = h('div', { class: 'pip-bar' }, pipStatus?.el || h('span', { class: 'pip-bar-sp' }));
     const pipRoot = h('div', { class: `pip-root${locked ? ' locked' : ''}` }, bar, compact.el);
@@ -453,7 +472,7 @@ export function renderCharacter(root, id) {
     const themeBefore = general.theme; // il tema si applica subito: serve per l'icona sole/luna in alto
     const draft = {
       options: { ...(cur()?.options || {}) },
-      values: Object.fromEntries(toggles.map((f) => [f.key, cur()?.values[f.key]])),
+      values: { ...Object.fromEntries(toggles.map((f) => [f.key, cur()?.values[f.key]])), _effetti: cur()?.values._effetti }, // effetti: si tolgono se li spegni
     };
     let after = null; // azione da fare dopo aver chiuso la finestra (esporta, stampa, duplica)
     const body = h('div', { class: 'set-list' });
@@ -486,6 +505,7 @@ export function renderCharacter(root, id) {
     for (const f of toggles) {
       if ((draft.values[f.key] || undefined) !== (cur()?.values[f.key] || undefined)) { store.setValue(c.id, f.key, draft.values[f.key] || undefined); changed = true; }
     }
+    if (draft.values._effetti === undefined && cur()?.values._effetti) { store.setValue(c.id, '_effetti', undefined); changed = true; }
     const themeChanged = general.theme !== themeBefore;
     if (saveGeneral(general)) return; // lingua cambiata: la pagina si ricarica
     if (changed || themeChanged) redraw(); // il tema: per l'icona sole/luna in alto
@@ -552,11 +572,12 @@ export function renderCharacter(root, id) {
       if (exh > 0) changes._indebolimento = exh - 1 || undefined;
       if (before._concentrazione) changes._concentrazione = undefined;
     }
-    // effetti a tempo: il riposo breve fa passare un'ora (600 round), il lungo li termina tutti
+    // effetti: il riposo breve fa passare un'ora (600 round) e termina quelli "fino al riposo breve";
+    // il lungo lascia solo quelli "finché non lo tolgo"
     const effs = effectList(before);
     if (effs.length) {
-      const left = kind === 'lungo' ? [] : passRounds(effs, 600).left;
-      changes._effetti = left.length ? left : undefined;
+      const left = afterRest(effs, kind);
+      if (left.length !== effs.length || left.some((e, i) => e !== effs[i])) changes._effetti = left.length ? left : undefined;
     }
     const keys = Object.keys(changes);
     await batch(kind === 'breve' ? t('Riposo breve') : t('Riposo lungo'), () => keys.forEach((k) => apply(k, changes[k])));
